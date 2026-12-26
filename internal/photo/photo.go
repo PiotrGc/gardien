@@ -36,16 +36,24 @@ const (
 const (
 	maxEssais  = 3       // lectures d'un fichier qui change pendant qu'on le lit
 	maxEntrees = 500_000 // au-delà, le dossier est signalé au lieu de remplir la mémoire
+	maxChemin  = 4096    // la limite de Linux pour un chemin donné d'un bloc ; au-delà, c'est fait exprès
 )
 
 // maxTaille borne ce qu'on lit d'un fichier (1 Gio) : un fichier géant déposé exprès bloquerait la surveillance.
-// Une variable, pour que les tests la baissent.
-var maxTaille int64 = 1 << 30
+// maxTotal borne ce qu'on lit pour UN chemin de la liste (20 Gio) : mille gros fichiers creux ne coûtent rien à créer,
+// mais des heures à lire. Chaque chemin a son propre total : un dossier piégé ne prive pas les autres.
+// Des variables, pour que les tests les baissent.
+var (
+	maxTaille int64 = 1 << 30
+	maxTotal  int64 = 20 << 30
+)
 
 var (
 	errChange   = errors.New("change pendant la lecture")
 	errTropGros = errors.New("trop gros pour être lu")
 	errTrop     = errors.New("trop de fichiers")
+	errTotal    = errors.New("trop de données à lire")
+	errLong     = errors.New("chemin trop long")
 )
 
 // Etat est ce qu'on retient d'un fichier. Tous ses champs se comparent avec == : deux Etat égaux = rien n'a changé.
@@ -78,8 +86,9 @@ func Reel(lisible string) (string, error) {
 func Prendre(chemins []string) map[string]Etat {
 	etats := map[string]Etat{}
 	for _, chemin := range chemins {
+		v := visite{etats, maxTotal}
 		// Le dossier parent, lui, est ouvert normalement : ses liens éventuels sont le choix de celui qui écrit la liste.
-		parent, err := os.OpenRoot(filepath.Dir(chemin))
+		parent, err := os.OpenRoot(filepath.Dir(chemin) + seulementDossier)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -87,35 +96,45 @@ func Prendre(chemins []string) map[string]Etat {
 			etats[Lisible(chemin)] = Etat{Erreur: raison(err)}
 			continue
 		}
-		visiter(parent, filepath.Base(chemin), chemin, etats)
+		v.visiter(parent, filepath.Base(chemin), chemin)
 		parent.Close()
 	}
 	return etats
 }
 
+// seulementDossier, ajouté à un nom, fait échouer l'ouverture de tout ce qui n'est pas un dossier. Sans lui, OpenRoot
+// attendrait sans fin devant un tube mis à la place : un attaquant arrêterait la surveillance avec « mkfifo ».
+const seulementDossier = "/."
+
+// visite est le parcours d'un chemin de la liste.
+type visite struct {
+	etats map[string]Etat // celle de toute la photo
+	reste int64           // octets qu'on accepte encore de lire
+}
+
 // visiter note l'état de « nom » dans le dossier ouvert d, puis descend dedans si c'est un dossier.
 // chemin est le chemin complet : il sert de clé, jamais à ouvrir.
-func visiter(d *os.Root, nom, chemin string, etats map[string]Etat) {
+func (v *visite) visiter(d *os.Root, nom, chemin string) {
 	var e Etat
 	var info fs.FileInfo
 	err := errChange
 	for essai := 0; essai < maxEssais && errors.Is(err, errChange); essai++ {
-		e, info, err = lire(d, nom)
+		e, info, err = v.lire(d, nom)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return // disparu, peut-être entre la liste du dossier et maintenant
 	}
 	if err == nil && e.Type == Dossier {
-		err = descendre(d, nom, chemin, info, etats)
+		err = v.descendre(d, nom, chemin, info)
 	}
 	if err != nil {
 		e.Erreur = raison(err)
 	}
-	etats[Lisible(chemin)] = e
+	v.etats[Lisible(chemin)] = e
 }
 
 // lire rend l'état d'un seul fichier, sans suivre de lien. info sert à reconnaître un dossier au moment de l'ouvrir.
-func lire(d *os.Root, nom string) (Etat, fs.FileInfo, error) {
+func (v *visite) lire(d *os.Root, nom string) (Etat, fs.FileInfo, error) {
 	info, err := d.Lstat(nom)
 	if err != nil {
 		return Etat{}, nil, err
@@ -125,7 +144,7 @@ func lire(d *os.Root, nom string) (Etat, fs.FileInfo, error) {
 	switch {
 	case info.Mode().IsRegular():
 		e.Type, e.Taille = Fichier, info.Size()
-		e.SHA256, err = empreinte(d, nom, info)
+		e.SHA256, err = v.empreinte(d, nom, info)
 	case info.IsDir():
 		e.Type = Dossier
 	case info.Mode()&fs.ModeSymlink != 0:
@@ -143,9 +162,12 @@ func lire(d *os.Root, nom string) (Etat, fs.FileInfo, error) {
 }
 
 // empreinte calcule le SHA-256 d'un fichier ordinaire, et vérifie qu'on a lu le bon, en entier, sans qu'il change.
-func empreinte(d *os.Root, nom string, vu fs.FileInfo) (string, error) {
+func (v *visite) empreinte(d *os.Root, nom string, vu fs.FileInfo) (string, error) {
 	if vu.Size() > maxTaille {
 		return "", errTropGros
+	}
+	if vu.Size() > v.reste {
+		return "", errTotal
 	}
 	// O_NONBLOCK : si un tube a pris la place du fichier, l'ouverture ne reste pas bloquée à attendre un écrivain.
 	f, err := d.OpenFile(nom, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
@@ -161,7 +183,8 @@ func empreinte(d *os.Root, nom string, vu fs.FileInfo) (string, error) {
 	}
 	h := sha256.New()
 	// LimitReader : un fichier qui grandit sans fin pendant la lecture ne nous retient pas.
-	n, err := io.Copy(h, io.LimitReader(f, maxTaille+1))
+	n, err := io.Copy(h, io.LimitReader(f, vu.Size()+1))
+	v.reste -= n
 	if err != nil {
 		return "", err
 	}
@@ -174,8 +197,8 @@ func empreinte(d *os.Root, nom string, vu fs.FileInfo) (string, error) {
 }
 
 // descendre visite tout ce que contient le dossier « nom ».
-func descendre(d *os.Root, nom, chemin string, vu fs.FileInfo, etats map[string]Etat) error {
-	sous, err := d.OpenRoot(nom)
+func (v *visite) descendre(d *os.Root, nom, chemin string, vu fs.FileInfo) error {
+	sous, err := d.OpenRoot(nom + seulementDossier)
 	if err != nil {
 		return err
 	}
@@ -188,15 +211,26 @@ func descendre(d *os.Root, nom, chemin string, vu fs.FileInfo, etats map[string]
 	if err != nil {
 		return err
 	}
-	noms, err := f.Readdirnames(-1)
-	f.Close()
-	for _, n := range noms { // même si la liste est incomplète (err), ce qui est lu est gardé
-		if len(etats) >= maxEntrees {
-			return errTrop
+	defer f.Close()
+	for {
+		// Par paquets : un dossier de dix millions de noms ne remplit pas la mémoire avant qu'on les compte.
+		noms, err := f.Readdirnames(1024)
+		for _, n := range noms {
+			if len(v.etats) >= maxEntrees {
+				return errTrop
+			}
+			if len(chemin)+1+len(n) > maxChemin {
+				return errLong
+			}
+			v.visiter(sous, n, filepath.Join(chemin, n))
 		}
-		visiter(sous, n, filepath.Join(chemin, n), etats)
+		if err == io.EOF { // la fin normale ; toute autre erreur veut dire que la liste est incomplète
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 	}
-	return err
 }
 
 // raison rend la cause d'une erreur sans le chemin : os le met dans ses messages, sans l'échapper.

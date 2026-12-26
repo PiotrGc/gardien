@@ -164,7 +164,7 @@ func TestChangePendantLecture(t *testing.T) {
 	time.Sleep(20 * time.Millisecond) // l'horloge des dates de fichiers avance par pas de quelques millisecondes
 	doit(t, os.WriteFile(c, []byte("apres"), 0o644))
 	doit(t, os.Chtimes(c, vu.ModTime(), vu.ModTime())) // l'attaquant remet l'ancienne date de modification
-	if h, err := empreinte(racine, "f", vu); h != "" || raison(err) != errChange.Error() {
+	if h, err := (&visite{reste: 100}).empreinte(racine, "f", vu); h != "" || raison(err) != errChange.Error() {
 		t.Errorf("même taille, même mtime, autre contenu : %q, %v", h, err)
 	}
 }
@@ -279,27 +279,17 @@ func TestEchange(t *testing.T) {
 	doit(t, err)
 	defer racine.Close()
 
-	// Deux fichiers créés dans le même pas d'horloge ont la même date de changement : seul l'inode les distingue.
-	ctime := func(nom string) (os.FileInfo, syscall.Timespec) {
-		info, err := racine.Lstat(nom)
-		doit(t, err)
-		return info, info.Sys().(*syscall.Stat_t).Ctim
-	}
-	trouve := false
-	for i := 0; i < 1000 && !trouve; i++ {
-		ecrire(t, filepath.Join(d, "a"), "123")
-		ecrire(t, filepath.Join(d, "b"), "456")
-		vu, ca := ctime("a")
-		if _, cb := ctime("b"); ca != cb {
-			continue
-		}
-		trouve = true
-		if h, err := empreinte(racine, "b", vu); h != "" || raison(err) != errChange.Error() {
-			t.Errorf("fichier échangé : %q, %v", h, err)
-		}
-	}
-	if !trouve {
-		t.Fatal("jamais deux fichiers à la même date : le test ne prouve rien")
+	// Même taille et même date de changement : seul l'inode distingue les deux fichiers. La date est recopiée à la main,
+	// parce que le noyau en donne presque toujours deux différentes.
+	ecrire(t, filepath.Join(d, "a"), "123")
+	ecrire(t, filepath.Join(d, "b"), "456")
+	vuA, err := racine.Lstat("a")
+	doit(t, err)
+	vuB, err := racine.Lstat("b")
+	doit(t, err)
+	vuA.Sys().(*syscall.Stat_t).Ctim = vuB.Sys().(*syscall.Stat_t).Ctim
+	if h, err := (&visite{reste: 100}).empreinte(racine, "b", vuA); h != "" || raison(err) != errChange.Error() {
+		t.Errorf("fichier échangé : %q, %v", h, err)
 	}
 
 	ecrire(t, filepath.Join(d, "vrai", "x"), "")
@@ -307,8 +297,88 @@ func TestEchange(t *testing.T) {
 	doit(t, os.Symlink("autre", filepath.Join(d, "lien")))
 	vu, err := racine.Lstat("vrai")
 	doit(t, err)
-	etats := map[string]Etat{}
-	if err := descendre(racine, "lien", "/lien", vu, etats); err == nil || len(etats) != 0 {
-		t.Errorf("dossier échangé : %v, %v", err, etats)
+	v := visite{map[string]Etat{}, 100}
+	if err := v.descendre(racine, "lien", "/lien", vu); err == nil || len(v.etats) != 0 {
+		t.Errorf("dossier échangé : %v, %v", err, v.etats)
+	}
+}
+
+// TestTubeALaPlaceDUnDossier : un tube ne doit pas bloquer gardien, ni comme parent d'un chemin de la liste, ni au
+// moment de descendre. Le délai fait échouer le test au lieu de le laisser attendre.
+func TestTubeALaPlaceDUnDossier(t *testing.T) {
+	d := t.TempDir()
+	doit(t, syscall.Mkfifo(filepath.Join(d, "tube"), 0o600))
+	ecrire(t, filepath.Join(d, "vrai", "x"), "")
+	fini := make(chan struct{})
+	go func() {
+		defer close(fini)
+		if e := Prendre([]string{filepath.Join(d, "tube", "cle")})[d+"/tube/cle"]; e.Erreur != "not a directory" {
+			t.Errorf("parent : %+v", e)
+		}
+		racine, _ := os.OpenRoot(d)
+		defer racine.Close()
+		vu, _ := racine.Lstat("vrai")
+		v := visite{map[string]Etat{}, 100}
+		if err := v.descendre(racine, "tube", "/tube", vu); err == nil {
+			t.Error("tube pris pour un dossier")
+		}
+	}()
+	select {
+	case <-fini:
+	case <-time.After(5 * time.Second):
+		t.Fatal("gardien est bloqué devant le tube")
+	}
+}
+
+// TestLimites : trop de données au total, ou un chemin trop long, sont signalés ; le chemin suivant de la liste a son
+// propre total.
+func TestLimites(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	for _, n := range []string{"1", "2", "3"} {
+		ecrire(t, filepath.Join(a, n), "1234")
+	}
+	ecrire(t, filepath.Join(b, "1"), "1234")
+	ancien := maxTotal
+	maxTotal = 9
+	t.Cleanup(func() { maxTotal = ancien })
+	etats, refuses := Prendre([]string{a, b}), 0
+	for _, e := range etats {
+		if e.Erreur == errTotal.Error() {
+			refuses++
+		}
+	}
+	if refuses != 1 || etats[b+"/1"].SHA256 != sha("1234") {
+		t.Errorf("%d refus, attendu 1 : %v", refuses, etats)
+	}
+
+	// Un chemin de plus de 4096 octets se crée dossier par dossier.
+	racine, err := os.OpenRoot(b)
+	doit(t, err)
+	for range 20 {
+		nom := strings.Repeat("n", 250)
+		doit(t, racine.Mkdir(nom, 0o700))
+		suivant, err := racine.OpenRoot(nom)
+		doit(t, err)
+		racine.Close()
+		racine = suivant
+	}
+	racine.Close()
+	long := false
+	for chemin, e := range Prendre([]string{b}) {
+		long = long || e.Erreur == errLong.Error()
+		if len(chemin) > maxChemin {
+			t.Errorf("chemin de %d octets gardé", len(chemin))
+		}
+	}
+	if !long {
+		t.Error("chemin trop long pas signalé")
+	}
+}
+
+// TestDeConfiance : la référence doit m'appartenir, ou appartenir à root. (Les tests ne peuvent pas changer le
+// propriétaire d'un fichier : go.sh leur retire ce droit.)
+func TestDeConfiance(t *testing.T) {
+	if moi := uint32(os.Geteuid()); !deConfiance(moi) || !deConfiance(0) || deConfiance(moi+1) {
+		t.Error("mauvais comptes acceptés ou refusés")
 	}
 }

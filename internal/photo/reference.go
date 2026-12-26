@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -83,7 +84,7 @@ func Ecrire(fichier string, chemins []string, etats map[string]Etat) error {
 // Lire relit une référence et rend ses chemins réels et ses états. Tout écart est une erreur : comparer avec une
 // référence abîmée dirait « rien n'a changé » à tort.
 func Lire(fichier string) ([]string, map[string]Etat, error) {
-	f, err := os.Open(fichier)
+	f, err := os.OpenFile(fichier, os.O_RDONLY|syscall.O_NONBLOCK, 0) // ne pas attendre devant un tube
 	if err != nil {
 		return nil, nil, err
 	}
@@ -91,6 +92,10 @@ func Lire(fichier string) ([]string, map[string]Etat, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, nil, err
+	}
+	// Le propriétaire d'un fichier peut toujours le réécrire, quels que soient ses droits : moi ou root, personne d'autre.
+	if uid := info.Sys().(*syscall.Stat_t).Uid; !deConfiance(uid) || !info.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("la référence appartient à un autre compte (UID %d), ou n'est pas un fichier ordinaire", uid)
 	}
 	if info.Mode().Perm()&0o022 != 0 {
 		return nil, nil, fmt.Errorf("référence modifiable par d'autres comptes (%04o) : chmod 600, et vérifier qui a pu y écrire", info.Mode().Perm())
@@ -116,4 +121,9 @@ func Lire(fichier string) ([]string, map[string]Etat, error) {
 		chemins = append(chemins, reel)
 	}
 	return chemins, r.Etats, nil
+}
+
+// deConfiance dit si ce compte a le droit de posséder la référence.
+func deConfiance(uid uint32) bool {
+	return uid == 0 || uid == uint32(os.Geteuid())
 }
