@@ -43,6 +43,10 @@ muter "erreur oubliée" $F 'e.Erreur = raison(err)' '_ = raison(err)' $M
 muter "gros fichier lu" $F 'if vu.Size() > maxTaille {' 'if false {' $M
 muter "setuid ignoré" $F 'st.Mode&0o7777' 'st.Mode&0o777' $M
 muter "nom affiché tel quel" $F 'return q[1 : len(q)-1]' '_ = q; return nom' $M
+muter "bloqué devant un tube" $F 'const seulementDossier = "/."' 'const seulementDossier = ""' $M
+muter "total lu sans limite" $F 'if vu.Size() > v.reste {' 'if false {' $M
+muter "total pas décompté" $F 'v.reste -= n' '_ = n' $M
+muter "chemin trop long gardé" $F 'if len(chemin)+1+len(n) > maxChemin {' 'if false {' $M
 F=internal/photo/comparer.go
 muter "dossier fermé : fausses suppressions" $F 'if cache(chemin, apres) {' 'if false {' $M
 muter "dernier état connu perdu" $F 'apres[chemin] = a' '_ = a' $M
@@ -54,12 +58,28 @@ F=internal/photo/reference.go
 muter "référence écrasée" $F 'os.O_CREATE|os.O_EXCL' 'os.O_CREATE' $M
 muter "référence lisible par tous" $F '0o600)' '0o644)' $M
 muter "référence modifiable par d'autres acceptée" $F 'if info.Mode().Perm()&0o022 != 0 {' 'if false {' $M
+muter "référence d'un autre compte acceptée" $F 'return uid == 0 || uid == uint32(os.Geteuid())' 'return true || uid == 0' $M
 muter "autre format accepté" $F 'r.Format != format ||' 'false ||' $M
 muter "« / » accepté" $F '|| filepath.Clean(chemin) == "/"' '|| false' $M
 M=.
 F=main.go
 muter "changement sans code de sortie" $F 'if len(changements) > 0 {' 'if false {' $M
 muter "photo incomplète sans code" $F 'code = aRegarder' '_ = aRegarder' $M
+
+# ---------- V0.1 : le journal ----------
+partie=V0.1
+M=.
+F=journal.go
+muter "journal lisible par tous" $F '0o600' '0o644' $M
+muter "journal sans limite" $F 'j.taille+int64(len(texte)) > j.maxOctets {' 'false {' $M
+muter "taille d'un journal repris oubliée" $F 'f, info.Size()}, nil' 'f, 0*info.Size()}, nil' $M
+muter "chemin géant pas coupé" $F 'if len(chemin) <= maxChemin {' 'if true {' $M
+muter "journal accepté dans un dossier surveillé" $F 'reel == s || strings.HasPrefix(reel, s+"/")' 'reel == s' $M
+muter "journal refusé dans un dossier voisin" $F 'strings.HasPrefix(reel, s+"/")' 'strings.HasPrefix(reel, s)' $M
+muter "liens du parent pas suivis" $F 'filepath.EvalSymlinks(filepath.Dir(chemin))' 'filepath.Abs(filepath.Dir(chemin))' $M
+muter "état après pour une suppression" $F 'etat = c.Avant //' '_ = c.Avant //' $M
+F=main.go
+muter "panne du journal tue" $F 'if err := j.ecrire(c); err != nil {' 'if err := j.ecrire(c); err != nil && false {' $M
 
 wait
 cat "$dossier"/*.verdict

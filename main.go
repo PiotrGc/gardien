@@ -14,7 +14,7 @@ import (
 )
 
 // version est affichée par « gardien -version ». Elle suit les versions du plan (V0.1 → 0.1.0).
-const version = "0.0.0"
+const version = "0.1.0"
 
 // Les codes de sortie, comme ceux de diff : un script sait s'il faut s'inquiéter sans lire le texte.
 const (
@@ -35,6 +35,7 @@ func lancer(args []string, sortie, erreurs io.Writer) int {
 	liste := options.String("liste", "", "avec -photo : le fichier des chemins à surveiller (un par ligne, absolus)")
 	prendre := options.String("photo", "", "crée cette référence à partir de -liste (refuse d'en écraser une)")
 	comparer := options.String("comparer", "", "compare l'état actuel à cette référence")
+	cheminJournal := options.String("journal", "", "avec -comparer : ajoute aussi chaque changement à ce journal (JSON, pour Sonde)")
 	if err := options.Parse(args); err != nil {
 		return enErreur
 	}
@@ -46,10 +47,10 @@ func lancer(args []string, sortie, erreurs io.Writer) int {
 		fmt.Fprintln(sortie, "gardien", version)
 	case options.NArg() > 0:
 		err = fmt.Errorf("argument en trop : %q", options.Arg(0))
-	case *prendre != "" && *comparer == "" && *liste != "":
+	case *prendre != "" && *comparer == "" && *liste != "" && *cheminJournal == "":
 		code, err = photographier(*liste, *prendre, sortie, erreurs)
 	case *comparer != "" && *prendre == "" && *liste == "":
-		code, err = verifier(*comparer, sortie)
+		code, err = verifier(*comparer, *cheminJournal, sortie)
 	default:
 		err = errors.New("choisir -liste chemins.txt -photo reference.json, ou -comparer reference.json")
 	}
@@ -84,15 +85,35 @@ func photographier(liste, reference string, sortie, erreurs io.Writer) (int, err
 	return code, nil
 }
 
-// verifier affiche ce qui a changé depuis la référence, une ligne par changement.
-func verifier(reference string, sortie io.Writer) (int, error) {
+// verifier affiche ce qui a changé depuis la référence, une ligne par changement, et l'écrit dans le journal s'il y en
+// a un. Le journal est ouvert avant de chercher : un journal impossible à écrire se voit même quand rien n'a changé.
+func verifier(reference, cheminJournal string, sortie io.Writer) (int, error) {
 	chemins, avant, err := photo.Lire(reference)
 	if err != nil {
 		return 0, err
 	}
+	var j *journal
+	if cheminJournal != "" {
+		if err := horsSurveillance(cheminJournal, chemins); err != nil {
+			return 0, fmt.Errorf("journal : %w", err)
+		}
+		if j, err = ouvrirJournal(cheminJournal, maxJournal); err != nil {
+			return 0, fmt.Errorf("journal : %w", err)
+		}
+		defer func() { j.f.Close() }()
+	}
 	changements := photo.Comparer(avant, photo.Prendre(chemins))
 	for _, c := range changements {
 		fmt.Fprintln(sortie, c)
+	}
+	// Tout est affiché avant d'écrire : un disque plein ne cache pas la fin de la liste.
+	for _, c := range changements {
+		if j == nil {
+			break
+		}
+		if err := j.ecrire(c); err != nil {
+			return 0, fmt.Errorf("journal : %w", err)
+		}
 	}
 	if len(changements) > 0 {
 		return aRegarder, nil
