@@ -28,6 +28,9 @@ const (
 )
 
 func main() {
+	// Par défaut, écrire dans un tube fermé (« gardien … | head -1 ») tue un programme Go : le journal n'aurait pas le
+	// temps d'être écrit. Ignoré, ce signal devient une erreur ordinaire, que rapport.ecrire sait traiter.
+	signal.Ignore(syscall.SIGPIPE)
 	// Ctrl+C (SIGINT) ou un arrêt de service (SIGTERM) annulent le contexte : -suivre s'arrête proprement.
 	ctx, arreter := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := lancer(ctx, os.Args[1:], os.Stdout, os.Stderr)

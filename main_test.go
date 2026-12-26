@@ -4,10 +4,50 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// TestMain : relancé avec GARDIEN_MAIN=1, le programme de test devient gardien. C'est la façon d'essayer main() pour de
+// vrai (signaux, sortie standard) sans construire un binaire à part.
+func TestMain(m *testing.M) {
+	if os.Getenv("GARDIEN_MAIN") == "1" {
+		main()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+// TestSortieCoupee : la sortie est un tube que plus personne ne lit. Le journal reçoit quand même tout, et le code de
+// sortie est celui d'une erreur.
+func TestSortieCoupee(t *testing.T) {
+	d, liste, ref := preparer(t)
+	j := filepath.Join(filepath.Dir(d), "j.log")
+	essayer(t, rienDeNeuf, "-liste", liste, "-photo", ref)
+	for _, n := range []string{"a", "b", "c"} {
+		os.WriteFile(filepath.Join(d, n), nil, 0o600)
+	}
+	lecture, ecriture, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lecture.Close()
+	defer ecriture.Close()
+	// Semgrep se méfie de toute commande variable ; ici, le programme de test se relance lui-même, sur ses fichiers.
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
+	c := exec.Command(os.Args[0], "-comparer", ref, "-journal", j)
+	c.Env = append(os.Environ(), "GARDIEN_MAIN=1")
+	c.Stdout = ecriture
+	c.Run() // l'erreur est attendue : c'est le code de sortie qui compte
+	if code := c.ProcessState.ExitCode(); code != enErreur {
+		t.Errorf("code %d (-1 : tué par un signal), attendu %d", code, enErreur)
+	}
+	if n := len(lignes(t, j)); n != 3 {
+		t.Errorf("%d lignes au journal, attendu 3", n)
+	}
+}
 
 // essayer lance Gardien avec ces arguments et vérifie son code de sortie.
 func essayer(t *testing.T, code int, args ...string) (sortie, erreurs string) {

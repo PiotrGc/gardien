@@ -403,7 +403,15 @@ func TestDossierInonde(t *testing.T) {
 		avant["/d/"+n] = Etat{Type: Fichier}
 	}
 	apres := map[string]Etat{"/d": {Type: Dossier, Erreur: "non"}}
-	if c := Comparer(avant, apres); len(c) != 1 || len(apres) != 5 {
-		t.Errorf("%d changements, %d états gardés", len(c), len(apres))
+	// 9 états connus : le dossier, 4 recopiés, et 4 « perdus de vue » qui doivent se voir.
+	c := Comparer(avant, apres)
+	perdus := 0
+	for _, x := range c {
+		if x.Action == Illisible && x.Apres.Erreur == "perdu de vue" {
+			perdus++
+		}
+	}
+	if len(c) != 5 || perdus != 4 || len(apres) != 5 {
+		t.Errorf("%d changements dont %d perdus de vue, %d états gardés", len(c), perdus, len(apres))
 	}
 }

@@ -97,6 +97,8 @@ muter "dossier inondé lu en entier" $F 'if v.vus++; v.vus > maxEntrees {' 'if v
 muter "états recopiés sans limite" internal/photo/comparer.go 'if len(apres) < maxEntrees {' 'if true {' $M
 M=.
 muter "illisible modifié : tu" $F 'e.Ctime = ctime.Nano()' '_ = ctime.Nano()' $M
+muter "tué par une sortie coupée" main.go 'signal.Ignore(syscall.SIGPIPE)' '_ = syscall.SIGPIPE' $M
+muter "état oublié en silence" internal/photo/comparer.go 'Action: Illisible, Avant: a, Apres: Etat{Type: a.Type, Erreur: "perdu de vue"}' 'Action: Supprime, Avant: a' ./internal/photo/
 muter "sortie fermée tue" main.go 'return errSortie' 'return nil' $M
 M=./internal/reveil/
 F=internal/reveil/reveil.go
