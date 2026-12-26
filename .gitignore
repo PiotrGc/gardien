@@ -1,0 +1,8 @@
+# Le binaire construit par « go build -o gardien . »
+/gardien
+# Une référence et un journal décrivent les fichiers sensibles de mon PC : jamais ici.
+*.log
+*.log.*
+/reference*.json
+/chemins*.txt
+.env
