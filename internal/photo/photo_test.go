@@ -297,7 +297,7 @@ func TestEchange(t *testing.T) {
 	doit(t, os.Symlink("autre", filepath.Join(d, "lien")))
 	vu, err := racine.Lstat("vrai")
 	doit(t, err)
-	v := visite{map[string]Etat{}, 100}
+	v := visite{etats: map[string]Etat{}, reste: 100}
 	if err := v.descendre(racine, "lien", "/lien", vu); err == nil || len(v.etats) != 0 {
 		t.Errorf("dossier échangé : %v, %v", err, v.etats)
 	}
@@ -318,7 +318,7 @@ func TestTubeALaPlaceDUnDossier(t *testing.T) {
 		racine, _ := os.OpenRoot(d)
 		defer racine.Close()
 		vu, _ := racine.Lstat("vrai")
-		v := visite{map[string]Etat{}, 100}
+		v := visite{etats: map[string]Etat{}, reste: 100}
 		if err := v.descendre(racine, "tube", "/tube", vu); err == nil {
 			t.Error("tube pris pour un dossier")
 		}
@@ -380,5 +380,30 @@ func TestLimites(t *testing.T) {
 func TestDeConfiance(t *testing.T) {
 	if moi := uint32(os.Geteuid()); !deConfiance(moi) || !deConfiance(0) || deConfiance(moi+1) {
 		t.Error("mauvais comptes acceptés ou refusés")
+	}
+}
+
+// TestDossierInonde : un dossier rempli exprès est signalé, et ne prive pas le chemin suivant de la liste. Ses états
+// recopiés quand il se ferme sont bornés aussi.
+func TestDossierInonde(t *testing.T) {
+	ancien := maxEntrees
+	maxEntrees = 5
+	t.Cleanup(func() { maxEntrees = ancien })
+	a, b := t.TempDir(), t.TempDir()
+	for _, n := range strings.Split("1 2 3 4 5 6 7 8", " ") {
+		ecrire(t, filepath.Join(a, n), "")
+	}
+	ecrire(t, filepath.Join(b, "cle"), "abc")
+	etats := Prendre([]string{a, b})
+	if etats[a].Erreur != errTrop.Error() || etats[b+"/cle"].SHA256 != sha("abc") || etats[b].Erreur != "" {
+		t.Errorf("inondé %+v, suivant %+v", etats[a], etats[b+"/cle"])
+	}
+	avant := map[string]Etat{"/d": {Type: Dossier}}
+	for _, n := range strings.Split("1 2 3 4 5 6 7 8", " ") {
+		avant["/d/"+n] = Etat{Type: Fichier}
+	}
+	apres := map[string]Etat{"/d": {Type: Dossier, Erreur: "non"}}
+	if c := Comparer(avant, apres); len(c) != 1 || len(apres) != 5 {
+		t.Errorf("%d changements, %d états gardés", len(c), len(apres))
 	}
 }

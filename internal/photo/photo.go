@@ -34,18 +34,19 @@ const (
 )
 
 const (
-	maxEssais  = 3       // lectures d'un fichier qui change pendant qu'on le lit
-	maxEntrees = 500_000 // au-delà, le dossier est signalé au lieu de remplir la mémoire
-	maxChemin  = 4096    // la limite de Linux pour un chemin donné d'un bloc ; au-delà, c'est fait exprès
+	maxEssais = 3    // lectures d'un fichier qui change pendant qu'on le lit
+	maxChemin = 4096 // la limite de Linux pour un chemin donné d'un bloc ; au-delà, c'est fait exprès
 )
 
 // maxTaille borne ce qu'on lit d'un fichier (1 Gio) : un fichier géant déposé exprès bloquerait la surveillance.
 // maxTotal borne ce qu'on lit pour UN chemin de la liste (20 Gio) : mille gros fichiers creux ne coûtent rien à créer,
 // mais des heures à lire. Chaque chemin a son propre total : un dossier piégé ne prive pas les autres.
+// maxEntrees borne de même le nombre de fichiers d'un chemin de la liste, pour ne pas remplir la mémoire.
 // Des variables, pour que les tests les baissent.
 var (
-	maxTaille int64 = 1 << 30
-	maxTotal  int64 = 20 << 30
+	maxEntrees       = 500_000
+	maxTaille  int64 = 1 << 30
+	maxTotal   int64 = 20 << 30
 )
 
 var (
@@ -66,6 +67,9 @@ type Etat struct {
 	SHA256 string `json:"sha256,omitempty"`
 	Cible  string `json:"cible,omitempty"`  // d'un lien symbolique, passée par Lisible
 	Erreur string `json:"erreur,omitempty"` // pourquoi on n'a pas pu lire ; le reste est alors incomplet
+	// Ctime est la date de changement, seulement s'il y a une Erreur : sans empreinte, c'est tout ce qui montre qu'un
+	// fichier illisible a encore été modifié.
+	Ctime int64 `json:"ctime,omitempty"`
 }
 
 // Lisible échappe un nom de fichier : retour à la ligne, code de terminal, inversion de texte, octet non UTF-8.
@@ -86,7 +90,7 @@ func Reel(lisible string) (string, error) {
 func Prendre(chemins []string) map[string]Etat {
 	etats := map[string]Etat{}
 	for _, chemin := range chemins {
-		v := visite{etats, maxTotal}
+		v := visite{etats: etats, reste: maxTotal}
 		// Le dossier parent, lui, est ouvert normalement : ses liens éventuels sont le choix de celui qui écrit la liste.
 		parent, err := os.OpenRoot(filepath.Dir(chemin) + seulementDossier)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -110,6 +114,7 @@ const seulementDossier = "/."
 type visite struct {
 	etats map[string]Etat // celle de toute la photo
 	reste int64           // octets qu'on accepte encore de lire
+	vus   int             // fichiers et dossiers déjà visités
 }
 
 // visiter note l'état de « nom » dans le dossier ouvert d, puis descend dedans si c'est un dossier.
@@ -129,6 +134,10 @@ func (v *visite) visiter(d *os.Root, nom, chemin string) {
 	}
 	if err != nil {
 		e.Erreur = raison(err)
+		if info != nil {
+			ctime := info.Sys().(*syscall.Stat_t).Ctim
+			e.Ctime = ctime.Nano()
+		}
 	}
 	v.etats[Lisible(chemin)] = e
 }
@@ -216,7 +225,7 @@ func (v *visite) descendre(d *os.Root, nom, chemin string, vu fs.FileInfo) error
 		// Par paquets : un dossier de dix millions de noms ne remplit pas la mémoire avant qu'on les compte.
 		noms, err := f.Readdirnames(1024)
 		for _, n := range noms {
-			if len(v.etats) >= maxEntrees {
+			if v.vus++; v.vus > maxEntrees {
 				return errTrop
 			}
 			if len(chemin)+1+len(n) > maxChemin {

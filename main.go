@@ -132,17 +132,22 @@ type rapport struct {
 }
 
 func (r *rapport) ecrire(changements []photo.Changement) error {
-	// Tout est affiché avant d'écrire : un disque plein ne cache pas la fin de la liste.
+	// Tout est affiché avant d'écrire : un disque plein ne cache pas la fin de la liste. Et l'inverse : une sortie fermée
+	// n'empêche pas d'écrire dans le journal. Dans les deux cas, l'erreur remonte.
+	var errSortie error
 	for _, c := range changements {
-		fmt.Fprintln(r.sortie, c)
+		if _, err := fmt.Fprintln(r.sortie, c); err != nil {
+			errSortie = fmt.Errorf("sortie : %w", err)
+			break
+		}
 	}
 	for _, c := range changements {
 		if r.j == nil {
 			break
 		}
 		if err := r.j.ecrire(c); err != nil {
-			return fmt.Errorf("journal : %w", err)
+			return errors.Join(errSortie, fmt.Errorf("journal : %w", err))
 		}
 	}
-	return nil
+	return errSortie
 }

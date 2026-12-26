@@ -37,7 +37,11 @@ func Comparer(avant, apres map[string]Etat) []Changement {
 			continue
 		}
 		if cache(chemin, apres) {
-			apres[chemin] = a
+			// Borné : sinon, remplir puis fermer des dossiers l'un après l'autre ferait grossir la mémoire sans fin. Un état
+			// oublié ne cache rien : à la réouverture, le fichier sera signalé comme ajouté.
+			if len(apres) < maxEntrees {
+				apres[chemin] = a
+			}
 			continue
 		}
 		liste = append(liste, Changement{Chemin: chemin, Action: Supprime, Avant: a})

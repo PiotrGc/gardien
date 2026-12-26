@@ -151,6 +151,16 @@ func TestPanneDuJournal(t *testing.T) {
 	if err := r.ecrire([]photo.Changement{{Chemin: "/a", Action: photo.Ajoute}, {Chemin: "/b", Action: photo.Ajoute}}); err == nil || !strings.Contains(sortie.String(), "/b") {
 		t.Errorf("une fois : %v, affiché %q", err, sortie)
 	}
+	// Et l'inverse : une sortie fermée est une erreur aussi, mais le journal reçoit tout.
+	chemin := filepath.Join(t.TempDir(), "j")
+	bon, err := ouvrirJournal(chemin, maxJournal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bon.f.Close()
+	if err := (&rapport{j.f, bon}).ecrire([]photo.Changement{{Chemin: "/a", Action: photo.Ajoute}}); err == nil || len(lignes(t, chemin)) != 1 {
+		t.Errorf("sortie fermée : %v, %d lignes au journal", err, len(lignes(t, chemin)))
+	}
 	d := t.TempDir() // absent de la référence : un ajout à signaler tout de suite
 	if err := suivre(t.Context(), []string{d}, map[string]photo.Etat{}, time.Hour, r, &tampon{}); err == nil {
 		t.Error("en continu : panne tue")

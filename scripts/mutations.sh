@@ -90,6 +90,16 @@ partie=V0.2
 M=./internal/reveil/
 F=internal/reveil/reveil.go
 muter "débordement ignoré" $F 'case m&syscall.IN_Q_OVERFLOW != 0:' 'case false:' $M
+M=./internal/photo/
+F=internal/photo/photo.go
+muter "un dossier inondé prive les autres" $F 'if v.vus++; v.vus > maxEntrees {' 'if v.vus++; len(v.etats) >= maxEntrees {' $M
+muter "dossier inondé lu en entier" $F 'if v.vus++; v.vus > maxEntrees {' 'if v.vus++; false {' $M
+muter "états recopiés sans limite" internal/photo/comparer.go 'if len(apres) < maxEntrees {' 'if true {' $M
+M=.
+muter "illisible modifié : tu" $F 'e.Ctime = ctime.Nano()' '_ = ctime.Nano()' $M
+muter "sortie fermée tue" main.go 'return errSortie' 'return nil' $M
+M=./internal/reveil/
+F=internal/reveil/reveil.go
 # Pas de mutation sur « delete(r.noms, wd) » : le noyau ne redonne pas un numéro, l'oublier ne libère que la mémoire.
 muter "tous les noms du parent comptent" $F 'noms == nil || nom == "" || noms[nom])' 'noms == nil || nom == "" || noms[nom] || true)' $M
 muter "second nom oublié" $F 'noms[nom] = true' '_ = nom' $M

@@ -30,7 +30,7 @@ func suivre(ctx context.Context, chemins []string, avant map[string]photo.Etat, 
 		apres := p.photographier(chemins)
 		var nouveaux []photo.Changement
 		for _, c := range photo.Comparer(avant, apres) {
-			if premier || c.Avant != c.Apres { // un fichier resté illisible a déjà été signalé
+			if premier || c.Avant != c.Apres { // un fichier resté illisible, et pas touché depuis, a déjà été signalé
 				nouveaux = append(nouveaux, c)
 			}
 		}

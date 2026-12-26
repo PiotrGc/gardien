@@ -80,19 +80,50 @@ func TestSuivre(t *testing.T) {
 	os.RemoveAll(filepath.Join(d, "a"))
 	sortie.attendre(t, "supprime  "+d+"/a/b/c/f\n")
 	arreter()
-
-	// Chaque changement une seule fois, y compris le fichier illisible depuis le début ; et autant dans le journal.
-	vues := map[string]int{}
-	for l := range strings.Lines(sortie.String()) {
-		if vues[l]++; vues[l] > 1 {
-			t.Errorf("répété : %q", l)
-		}
-	}
-	if vues["illisible "+d+"/ferme (permission denied)\n"] != 1 {
-		t.Errorf("fichier illisible : %s", sortie)
+	sortie.sansDoublon(t)
+	if n := strings.Count(sortie.String(), "illisible "+d+"/ferme (permission denied)\n"); n != 1 {
+		t.Errorf("fichier illisible dit %d fois : %s", n, sortie)
 	}
 	if n := len(lignes(t, j)); n != strings.Count(sortie.String(), "\n") {
 		t.Errorf("%d lignes au journal, affiché :\n%s", n, sortie)
+	}
+}
+
+// TestIllisibleModifie : un fichier illisible n'est pas répété, mais redit s'il est encore touché : sans empreinte, sa
+// date de changement est tout ce qu'on a.
+func TestIllisibleModifie(t *testing.T) {
+	d, liste, ref := preparer(t)
+	ferme := filepath.Join(d, "ferme")
+	os.WriteFile(ferme, nil, 0)
+	essayer(t, aRegarder, "-liste", liste, "-photo", ref)
+	sortie, _, arreter := demarrer(t, ref, "1h")
+	ouvert, err := os.OpenFile(filepath.Join(d, "x"), os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ouvert.Close()
+	sortie.attendre(t, "ajoute    "+d+"/x\n") // une photo de plus, sans toucher « ferme »
+	if n := strings.Count(sortie.String(), "/ferme"); n != 1 {
+		t.Fatalf("dit %d fois sans avoir bougé", n)
+	}
+	os.Chtimes(ferme, time.Now(), time.Now())
+	for debut := time.Now(); strings.Count(sortie.String(), "/ferme") < 2; time.Sleep(20 * time.Millisecond) {
+		if time.Since(debut) > 8*time.Second {
+			t.Fatalf("modification d'un fichier illisible tue :\n%s", sortie)
+		}
+	}
+	arreter()
+}
+
+// sansDoublon échoue si une ligne est affichée deux fois.
+func (t *tampon) sansDoublon(test *testing.T) {
+	test.Helper()
+	vues := map[string]bool{}
+	for l := range strings.Lines(t.String()) {
+		if vues[l] {
+			test.Errorf("répété : %q", l)
+		}
+		vues[l] = true
 	}
 }
 
