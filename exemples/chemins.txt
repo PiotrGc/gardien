@@ -1,0 +1,8 @@
+# Un chemin absolu par ligne : un fichier, ou un dossier surveillé avec tout ce qu'il contient.
+# Un chemin absent est accepté : s'il apparaît un jour, c'est un ajout.
+/home/exemple/.ssh
+/home/exemple/.bashrc
+/home/exemple/.config/systemd/user
+/home/exemple/.config/autostart
+/etc/ssh/sshd_config
+/etc/systemd/system
