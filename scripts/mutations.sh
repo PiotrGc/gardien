@@ -79,7 +79,32 @@ muter "journal refusé dans un dossier voisin" $F 'strings.HasPrefix(reel, s+"/"
 muter "liens du parent pas suivis" $F 'filepath.EvalSymlinks(filepath.Dir(chemin))' 'filepath.Abs(filepath.Dir(chemin))' $M
 muter "état après pour une suppression" $F 'etat = c.Avant //' '_ = c.Avant //' $M
 F=main.go
-muter "panne du journal tue" $F 'if err := j.ecrire(c); err != nil {' 'if err := j.ecrire(c); err != nil && false {' $M
+muter "panne du journal tue" $F 'if err := r.j.ecrire(c); err != nil {' 'if err := r.j.ecrire(c); err != nil && false {' $M
+F=journal.go
+muter "lien suivi pour le journal" $F '|syscall.O_NOFOLLOW|' '|' $M
+muter "journal ouvert aux autres accepté" $F 'info.Mode().Perm()&0o077 != 0' 'false' $M
+muter "périphérique pris pour journal" $F '!info.Mode().IsRegular() ||' 'false ||' $M
+
+# ---------- V0.2 : la surveillance en continu ----------
+partie=V0.2
+M=./internal/reveil/
+F=internal/reveil/reveil.go
+muter "débordement ignoré" $F 'case m&syscall.IN_Q_OVERFLOW != 0:' 'case false:' $M
+# Pas de mutation sur « delete(r.noms, wd) » : le noyau ne redonne pas un numéro, l'oublier ne libère que la mémoire.
+muter "tous les noms du parent comptent" $F 'noms == nil || nom == "" || noms[nom])' 'noms == nil || nom == "" || noms[nom] || true)' $M
+muter "second nom oublié" $F 'noms[nom] = true' '_ = nom' $M
+muter "lien suivi" $F 'masque|syscall.IN_DONT_FOLLOW' 'masque' $M
+muter "droits pas surveillés" $F 'syscall.IN_ATTRIB |' '0 |' $M
+muter "pas de réveil" $F 'if r.compte(tampon[:n]) {' 'if r.compte(tampon[:n]) && false {' $M
+M=.
+F=suivi.go
+muter "pas de contrôle périodique" $F 'case <-time.After(periode):' 'case <-time.After(periode + time.Hour):' $M
+muter "illisible répété" $F 'if premier || c.Avant != c.Apres {' 'if true {' $M
+muter "comparé toujours à la référence" $F 'avant = apres' '_ = apres' $M
+muter "nouveaux dossiers pas surveillés" $F 'if e.Type != photo.Dossier {' 'if e.Type != "" {' $M
+muter "chemin absent pas attendu" $F 'p.noter(filepath.Dir(c))(p.rev.Nom(filepath.Dir(c), filepath.Base(c)))' 'p.noter(filepath.Dir(c))(false, nil)' $M
+muter "prévenu à chaque tour" $F 'p.dits[dossier] = true' '_ = p.dits' $M
+muter "panne du journal tue" $F 'if err := r.ecrire(nouveaux); err != nil {' 'if err := r.ecrire(nouveaux); err != nil && ctx.Err() != nil {' $M
 
 wait
 cat "$dossier"/*.verdict

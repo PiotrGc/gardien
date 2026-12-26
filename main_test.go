@@ -13,7 +13,7 @@ import (
 func essayer(t *testing.T, code int, args ...string) (sortie, erreurs string) {
 	t.Helper()
 	var s, e bytes.Buffer
-	if obtenu := lancer(args, &s, &e); obtenu != code {
+	if obtenu := lancer(t.Context(), args, &s, &e); obtenu != code {
 		t.Fatalf("gardien %q : code %d, attendu %d\n%s%s", args, obtenu, code, &s, &e)
 	}
 	return s.String(), e.String()
@@ -67,7 +67,8 @@ func TestPhotoIllisible(t *testing.T) {
 // TestMauvaisesOptions : une demande bancale est refusée, jamais devinée.
 func TestMauvaisesOptions(t *testing.T) {
 	_, liste, ref := preparer(t)
-	for _, args := range [][]string{{}, {"-photo", ref}, {"-liste", liste}, {"-comparer", ref}, {"-liste", liste, "-photo", ref, "-comparer", ref}, {"-liste", liste, "-photo", ref, "enplus"}, {"-inconnue"}} {
+	for _, args := range [][]string{{}, {"-photo", ref}, {"-liste", liste}, {"-comparer", ref}, {"-liste", liste, "-photo", ref, "-comparer", ref}, {"-liste", liste, "-photo", ref, "enplus"}, {"-inconnue"},
+		{"-liste", liste, "-photo", ref, "-suivre"}, {"-comparer", ref, "-suivre", "-periode", "0s"}} {
 		essayer(t, enErreur, args...)
 	}
 	if _, err := os.Stat(ref); err == nil {

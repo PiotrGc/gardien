@@ -11,6 +11,7 @@ bash scripts/go.sh go build -trimpath -ldflags="-s -w" -o gardien .
 ./gardien -liste chemins.txt -photo reference.json   # une fois, sur un PC sain (modèle : exemples/chemins.txt)
 ./gardien -comparer reference.json                   # ce qui a changé depuis
 ./gardien -comparer reference.json -journal gardien.log   # et une ligne JSON par changement
+./gardien -comparer reference.json -journal gardien.log -suivre   # sans s'arrêter (Ctrl+C)
 ```
 ```
 ajoute    /home/exemple/.config/systemd/user/maj.service
@@ -19,6 +20,9 @@ modifie   /home/exemple/bin/outil (droits : 0755 → 4755)
 illisible /etc/ssh/cle (permission denied)
 ```
 Code de sortie : 0 rien de neuf, 1 quelque chose à regarder, 2 une erreur. Après un changement voulu, on range l'ancienne référence et on en refait une : gardien refuse de l'écraser.
+
+### En continu
+Avec `-suivre`, inotify (le noyau) réveille gardien, qui reprend une photo une seconde plus tard et dit chaque nouveau changement une fois. inotify ne fait que réveiller : il peut perdre des événements, donc seule la photo compte. Un contrôle complet a aussi lieu toutes les 5 minutes (`-periode`). Relancé, gardien redit tout ce qui diffère encore de la référence.
 
 ### Le journal
 Une ligne JSON par changement, que sonde pourra lire :
@@ -38,6 +42,8 @@ Une ligne JSON par changement, que sonde pourra lire :
 ## Limites
 - **Celui qui a mon compte peut réécrire la référence**, ou arrêter gardien. Une référence que d'autres comptes possèdent ou peuvent modifier est refusée, mais ça n'arrête pas un attaquant qui est déjà moi. Parade à la main : garder `sha256sum reference.json` ailleurs que sur ce PC.
 - **La photo doit être prise sur un PC sain** : ce qui est déjà modifié devient la norme.
+- **Un changement annulé en moins d'une seconde** peut passer inaperçu avec `-suivre`, ou entre deux lancements sans lui.
+- **Un attaquant qui change des milliers de fichiers** peut faire tourner le journal et en effacer le début (20 Mo gardés). C'est bruyant, mais la première ligne peut se perdre.
 - Pas surveillés : les ACL, les attributs étendus (dont les capacités posées par `setcap`), les dates.
 - Il tourne avec mes droits : ce que je ne peux pas lire est signalé « illisible », pas vérifié.
 

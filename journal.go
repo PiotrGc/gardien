@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/PiotrGc/gardien/internal/photo"
@@ -47,15 +48,19 @@ type journal struct {
 	taille    int64
 }
 
-// ouvrirJournal reprend le fichier à la fin, ou le crée.
+// ouvrirJournal reprend le fichier à la fin, ou le crée. Il doit être un fichier ordinaire, à moi et fermé aux autres :
+// un lien posé à sa place ferait écrire gardien dans un autre de mes fichiers.
 func ouvrirJournal(chemin string, maxOctets int64) (*journal, error) {
-	f, err := os.OpenFile(chemin, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(chemin, os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	info, err := f.Stat()
 	if err != nil {
 		return nil, errors.Join(err, f.Close())
+	}
+	if !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
+		return nil, errors.Join(fmt.Errorf("%q doit être un fichier ordinaire, à moi et fermé aux autres (chmod 600)", chemin), f.Close())
 	}
 	return &journal{chemin, maxOctets, f, info.Size()}, nil
 }

@@ -1,20 +1,24 @@
 // Gardien : dire quand un fichier sensible change. Il prend une photo de référence d'une liste de chemins
-// (empreinte, droits, propriétaire, taille), puis compare l'état actuel à cette photo.
+// (empreinte, droits, propriétaire, taille), puis compare l'état actuel à cette photo, une fois ou en continu.
 // Il ne fait que lire ce qu'il surveille, et n'affiche jamais le contenu d'un fichier.
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/PiotrGc/gardien/internal/photo"
 )
 
 // version est affichée par « gardien -version ». Elle suit les versions du plan (V0.1 → 0.1.0).
-const version = "0.1.0"
+const version = "0.2.0"
 
 // Les codes de sortie, comme ceux de diff : un script sait s'il faut s'inquiéter sans lire le texte.
 const (
@@ -24,11 +28,15 @@ const (
 )
 
 func main() {
-	os.Exit(lancer(os.Args[1:], os.Stdout, os.Stderr))
+	// Ctrl+C (SIGINT) ou un arrêt de service (SIGTERM) annulent le contexte : -suivre s'arrête proprement.
+	ctx, arreter := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := lancer(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	arreter()
+	os.Exit(code)
 }
 
 // lancer fait tout le travail de main et rend le code de sortie : les tests l'appellent sans lancer de programme.
-func lancer(args []string, sortie, erreurs io.Writer) int {
+func lancer(ctx context.Context, args []string, sortie, erreurs io.Writer) int {
 	options := flag.NewFlagSet("gardien", flag.ContinueOnError)
 	options.SetOutput(erreurs)
 	afficherVersion := options.Bool("version", false, "affiche la version et quitte")
@@ -36,6 +44,8 @@ func lancer(args []string, sortie, erreurs io.Writer) int {
 	prendre := options.String("photo", "", "crée cette référence à partir de -liste (refuse d'en écraser une)")
 	comparer := options.String("comparer", "", "compare l'état actuel à cette référence")
 	cheminJournal := options.String("journal", "", "avec -comparer : ajoute aussi chaque changement à ce journal (JSON, pour Sonde)")
+	suivi := options.Bool("suivre", false, "avec -comparer : continuer à surveiller (Ctrl+C pour arrêter)")
+	periode := options.Duration("periode", 5*time.Minute, "avec -suivre : contrôle complet au moins à cet intervalle (1s ou plus)")
 	if err := options.Parse(args); err != nil {
 		return enErreur
 	}
@@ -47,12 +57,12 @@ func lancer(args []string, sortie, erreurs io.Writer) int {
 		fmt.Fprintln(sortie, "gardien", version)
 	case options.NArg() > 0:
 		err = fmt.Errorf("argument en trop : %q", options.Arg(0))
-	case *prendre != "" && *comparer == "" && *liste != "" && *cheminJournal == "":
+	case *prendre != "" && *comparer == "" && *liste != "" && *cheminJournal == "" && !*suivi:
 		code, err = photographier(*liste, *prendre, sortie, erreurs)
-	case *comparer != "" && *prendre == "" && *liste == "":
-		code, err = verifier(*comparer, *cheminJournal, sortie)
+	case *comparer != "" && *prendre == "" && *liste == "" && *periode >= time.Second:
+		code, err = verifier(ctx, *comparer, *cheminJournal, *suivi, *periode, sortie, erreurs)
 	default:
-		err = errors.New("choisir -liste chemins.txt -photo reference.json, ou -comparer reference.json")
+		err = errors.New("choisir -liste chemins.txt -photo reference.json, ou -comparer reference.json (avec -suivre pour continuer, -periode d'au moins 1s)")
 	}
 	if err != nil {
 		fmt.Fprintln(erreurs, "gardien :", err)
@@ -85,38 +95,54 @@ func photographier(liste, reference string, sortie, erreurs io.Writer) (int, err
 	return code, nil
 }
 
-// verifier affiche ce qui a changé depuis la référence, une ligne par changement, et l'écrit dans le journal s'il y en
-// a un. Le journal est ouvert avant de chercher : un journal impossible à écrire se voit même quand rien n'a changé.
-func verifier(reference, cheminJournal string, sortie io.Writer) (int, error) {
+// verifier compare l'état actuel à la référence, une fois ou en continu (suivi). Le journal est ouvert avant de
+// chercher : un journal impossible à écrire se voit même quand rien n'a changé.
+func verifier(ctx context.Context, reference, cheminJournal string, suivi bool, periode time.Duration, sortie, erreurs io.Writer) (int, error) {
 	chemins, avant, err := photo.Lire(reference)
 	if err != nil {
 		return 0, err
 	}
-	var j *journal
+	r := &rapport{sortie: sortie}
 	if cheminJournal != "" {
 		if err := horsSurveillance(cheminJournal, chemins); err != nil {
 			return 0, fmt.Errorf("journal : %w", err)
 		}
-		if j, err = ouvrirJournal(cheminJournal, maxJournal); err != nil {
+		if r.j, err = ouvrirJournal(cheminJournal, maxJournal); err != nil {
 			return 0, fmt.Errorf("journal : %w", err)
 		}
-		defer func() { j.f.Close() }()
+		defer func() { r.j.f.Close() }()
+	}
+	if suivi {
+		return rienDeNeuf, suivre(ctx, chemins, avant, periode, r, erreurs)
 	}
 	changements := photo.Comparer(avant, photo.Prendre(chemins))
-	for _, c := range changements {
-		fmt.Fprintln(sortie, c)
-	}
-	// Tout est affiché avant d'écrire : un disque plein ne cache pas la fin de la liste.
-	for _, c := range changements {
-		if j == nil {
-			break
-		}
-		if err := j.ecrire(c); err != nil {
-			return 0, fmt.Errorf("journal : %w", err)
-		}
+	if err := r.ecrire(changements); err != nil {
+		return 0, err
 	}
 	if len(changements) > 0 {
 		return aRegarder, nil
 	}
 	return rienDeNeuf, nil
+}
+
+// rapport dit les changements : une ligne chacun sur la sortie, et dans le journal s'il y en a un (sinon j est nil).
+type rapport struct {
+	sortie io.Writer
+	j      *journal
+}
+
+func (r *rapport) ecrire(changements []photo.Changement) error {
+	// Tout est affiché avant d'écrire : un disque plein ne cache pas la fin de la liste.
+	for _, c := range changements {
+		fmt.Fprintln(r.sortie, c)
+	}
+	for _, c := range changements {
+		if r.j == nil {
+			break
+		}
+		if err := r.j.ecrire(c); err != nil {
+			return fmt.Errorf("journal : %w", err)
+		}
+	}
+	return nil
 }

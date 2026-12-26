@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/PiotrGc/gardien/internal/photo"
 )
@@ -118,9 +120,39 @@ func TestPlaceDuJournal(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(d, "j.log")); err == nil {
 		t.Error("journal créé dans le dossier surveillé")
 	}
-	// /dev/full : un disque toujours plein. Le changement est affiché, et l'échec se voit.
-	os.WriteFile(filepath.Join(d, "neuf"), nil, 0o600)
-	if sortie, _ := essayer(t, enErreur, "-comparer", ref, "-journal", "/dev/full"); !strings.Contains(sortie, "neuf") {
-		t.Errorf("changement perdu : %q", sortie)
+	// Un lien, un périphérique ou un fichier ouvert aux autres à la place du journal : refusés, et rien n'y est écrit.
+	victime, lien := filepath.Join(d, "..", "victime"), filepath.Join(d, "..", "lien.log")
+	os.WriteFile(victime, nil, 0o600)
+	os.Symlink(victime, lien)
+	essayer(t, enErreur, "-comparer", ref, "-journal", lien)
+	essayer(t, enErreur, "-comparer", ref, "-journal", "/dev/full")
+	tube := filepath.Join(d, "..", "tube.log")
+	syscall.Mkfifo(tube, 0o600)
+	lecteur, err := os.OpenFile(tube, os.O_RDWR, 0) // sans lecteur, l'ouverture échouerait pour une autre raison
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lecteur.Close()
+	essayer(t, enErreur, "-comparer", ref, "-journal", tube)
+	os.Chmod(victime, 0o644)
+	essayer(t, enErreur, "-comparer", ref, "-journal", victime)
+}
+
+// TestPanneDuJournal : une ligne impossible à écrire est une erreur, une fois ou en continu, et tout reste affiché.
+// Un fichier déjà fermé joue le disque plein.
+func TestPanneDuJournal(t *testing.T) {
+	j, err := ouvrirJournal(filepath.Join(t.TempDir(), "j"), maxJournal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.f.Close()
+	sortie := &tampon{}
+	r := &rapport{sortie, j}
+	if err := r.ecrire([]photo.Changement{{Chemin: "/a", Action: photo.Ajoute}, {Chemin: "/b", Action: photo.Ajoute}}); err == nil || !strings.Contains(sortie.String(), "/b") {
+		t.Errorf("une fois : %v, affiché %q", err, sortie)
+	}
+	d := t.TempDir() // absent de la référence : un ajout à signaler tout de suite
+	if err := suivre(t.Context(), []string{d}, map[string]photo.Etat{}, time.Hour, r, &tampon{}); err == nil {
+		t.Error("en continu : panne tue")
 	}
 }
