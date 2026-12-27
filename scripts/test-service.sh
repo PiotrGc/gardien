@@ -10,7 +10,7 @@ etat=$HOME/.local/state/gardien-essai j=$HOME/.local/state/gardien-essai/gardien
 leurre=$HOME/.config/gardien-essai
 for d in "$etat" "$leurre"; do [ ! -e "$d" ] || { echo "$d existe déjà : le regarder et l'enlever d'abord."; exit 1; }; done
 mkdir "$leurre"
-nettoyer() { bash scripts/desinstaller.sh >/dev/null; rm -rf "$GARDIEN_ESSAI" "$etat"; rmdir "$leurre"; }
+nettoyer() { bash scripts/desinstaller.sh >/dev/null; rm -rf "$GARDIEN_ESSAI" "$etat"; rm -rf "$leurre"; }
 trap nettoyer EXIT
 
 verifier() { if [ "$2" -eq 0 ]; then echo "ok     $1"; else echo "ÉCHEC  $1"; echecs=$((echecs + 1)); fi; }
@@ -20,6 +20,10 @@ etat_service() { systemctl --user show gardien-essai -p "$1" --value; }
 
 t=$GARDIEN_ESSAI/temoins; mkdir "$t"; echo a > "$t/cle"
 printf '%s\n' "$t" /etc/passwd "$GARDIEN_ESSAI/absent" > "$GARDIEN_ESSAI/liste"
+ln -s "$leurre" "$etat"
+bash scripts/installer.sh "$GARDIEN_ESSAI/liste" > "$GARDIEN_ESSAI/sortie" 2>&1; [ $? -eq 1 ] && grep -q "est un lien" "$GARDIEN_ESSAI/sortie"
+verifier "dossier du journal déjà remplacé par un lien : refusé" $?
+bash scripts/desinstaller.sh > /dev/null; unlink "$etat"
 bash scripts/installer.sh "$GARDIEN_ESSAI/liste" > "$GARDIEN_ESSAI/sortie" 2>&1
 verifier "installé et en marche" $?
 [ -d "$etat" ] && [ ! -L "$etat" ] && [ -z "$(ls "$leurre")" ]; verifier "journal dans son propre dossier, pas dans ~/.config" $?
