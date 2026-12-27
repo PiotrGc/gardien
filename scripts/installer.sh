@@ -8,6 +8,10 @@ source "$(dirname "$0")/service.sh"
 bash scripts/go.sh go build -trimpath -ldflags="-s -w" -o gardien .
 mkdir -p "$(dirname "$binaire")" "$unites"
 mkdir -p -m 700 "$config"
+# Le dossier du journal est créé ici, pas par systemd : s'il manque alors que ~/.config/gardien existe, systemd croit à
+# une vieille installation et en fait un LIEN vers ~/.config/gardien. Le service pourrait alors écrire à côté de sa
+# référence, justement ce que l'isolement interdit.
+mkdir -p -m 700 "$(dirname "$journal")"
 # install remplace le fichier au lieu d'écrire dedans : un gardien en marche n'est pas gêné.
 install -m 755 gardien "$binaire"
 install -m 600 "$liste" "$config/chemins.txt"

@@ -6,8 +6,11 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 export GARDIEN_ESSAI; GARDIEN_ESSAI=$(mktemp -d "$HOME/.cache/gardien-essai.XXXXXX") # pas /tmp : PrivateTmp le cache
 etat=$HOME/.local/state/gardien-essai j=$HOME/.local/state/gardien-essai/gardien.log echecs=0
-[ ! -e "$etat" ] || { echo "$etat existe déjà : le regarder et l'enlever d'abord."; exit 1; }
-nettoyer() { bash scripts/desinstaller.sh >/dev/null; rm -rf "$GARDIEN_ESSAI" "$etat"; }
+# Un dossier du même nom dans ~/.config, comme dans la vraie installation : c'est lui qui trompe systemd (voir installer.sh).
+leurre=$HOME/.config/gardien-essai
+for d in "$etat" "$leurre"; do [ ! -e "$d" ] || { echo "$d existe déjà : le regarder et l'enlever d'abord."; exit 1; }; done
+mkdir "$leurre"
+nettoyer() { bash scripts/desinstaller.sh >/dev/null; rm -rf "$GARDIEN_ESSAI" "$etat"; rmdir "$leurre"; }
 trap nettoyer EXIT
 
 verifier() { if [ "$2" -eq 0 ]; then echo "ok     $1"; else echo "ÉCHEC  $1"; echecs=$((echecs + 1)); fi; }
@@ -19,6 +22,7 @@ t=$GARDIEN_ESSAI/temoins; mkdir "$t"; echo a > "$t/cle"
 printf '%s\n' "$t" /etc/passwd "$GARDIEN_ESSAI/absent" > "$GARDIEN_ESSAI/liste"
 bash scripts/installer.sh "$GARDIEN_ESSAI/liste" > "$GARDIEN_ESSAI/sortie" 2>&1
 verifier "installé et en marche" $?
+[ -d "$etat" ] && [ ! -L "$etat" ] && [ -z "$(ls "$leurre")" ]; verifier "journal dans son propre dossier, pas dans ~/.config" $?
 [ ! -s "$j" ]; verifier "aucune fausse alerte au démarrage (/etc/passwd compris)" $?
 [ "$(stat -c %a "$j") $(stat -c %a "$etat")" = "600 700" ]; verifier "journal en 600, dans un dossier en 700" $?
 
