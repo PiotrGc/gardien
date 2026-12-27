@@ -118,6 +118,13 @@ muter "chemin absent pas attendu" $F 'p.noter(filepath.Dir(c))(p.rev.Nom(filepat
 muter "prévenu à chaque tour" $F 'p.dits[dossier] = true' '_ = p.dits' $M
 muter "panne du journal tue" $F 'if err := r.ecrire(nouveaux); err != nil {' 'if err := r.ecrire(nouveaux); err != nil && ctx.Err() != nil {' $M
 
+# ---------- V0.4 : en service ----------
+partie=V0.4
+M=.
+F=main.go
+muter "référence pas surveillée" $F 'chemins = append(chemins, reelle)' '_ = append(chemins, reelle)' $M
+muter "référence signalée comme neuve" $F 'maps.Copy(avant, elleMeme)' 'maps.Copy(elleMeme, elleMeme)' $M
+
 wait
 cat "$dossier"/*.verdict
 problemes=$(cat "$dossier"/*.verdict | grep -vc '^DÉTECTÉE')

@@ -1,0 +1,54 @@
+# Gardien en service, sous mon compte, sans root. Copié par scripts/installer.sh, enlevé par scripts/desinstaller.sh.
+# %h = mon dossier personnel, %S = ~/.local/state.
+[Unit]
+Description=Gardien : surveille mes fichiers sensibles
+Documentation=https://github.com/PiotrGc/gardien
+# Cinq arrêts en cinq minutes : systemd abandonne, et le service passe « failed » au lieu de redémarrer sans fin.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/gardien -comparer %h/.config/gardien/reference.json -suivre -journal %S/gardien/gardien.log
+# Un arrêt doit se voir. Tué ou planté, gardien redémarre. Arrêté par « systemctl stop », le service passe « failed »
+# au lieu de « inactive », parce que cette commande échoue exprès : il apparaît dans « systemctl --user --failed ».
+Restart=always
+RestartSec=10
+ExecStop=/bin/false
+# ~/.local/state/gardien : le seul endroit où il peut écrire.
+StateDirectory=gardien
+StateDirectoryMode=0700
+UMask=0077
+# --- isolement : repris tel quel par scripts/reference.sh. La référence doit être prise dans le MÊME isolement : vu
+# d'ici, tout ce qui n'est pas à moi semble appartenir au compte 65534, root compris.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# --- fin de l'isolement
+# Il doit rester discret : au-delà de 256 Mo, le noyau l'arrête et systemd le relance.
+MemoryMax=256M
+TasksMax=32
+CPUQuota=50%
+Nice=10
+
+[Install]
+WantedBy=default.target

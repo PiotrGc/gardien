@@ -24,6 +24,21 @@ Code de sortie : 0 rien de neuf, 1 quelque chose à regarder, 2 une erreur. Apr�
 ### En continu
 Avec `-suivre`, inotify (le noyau) réveille gardien, qui reprend une photo une seconde plus tard et dit chaque nouveau changement une fois. inotify ne fait que réveiller : il peut perdre des événements, donc seule la photo compte. Un contrôle complet a aussi lieu toutes les 5 minutes (`-periode`). Un fichier resté illisible n'est redit que s'il est encore touché. Relancé, gardien redit tout ce qui diffère encore de la référence.
 
+### En service
+Un service systemd de mon compte, sans `sudo` :
+```sh
+bash scripts/installer.sh chemins.txt   # compile, installe, prend la référence, démarre
+bash scripts/reference.sh               # après un changement voulu : montre, demande, puis refait la référence
+bash scripts/desinstaller.sh            # enlève le service et le programme
+```
+| Quoi | Où |
+|---|---|
+| Journal | `~/.local/state/gardien/gardien.log` |
+| Liste et référence | `~/.config/gardien/` |
+| Service | `~/.config/systemd/user/gardien.service` |
+
+Le service ne peut écrire que dans son dossier de journal. Il n'a ni réseau, ni nouveau droit possible, et 256 Mo de mémoire au plus. Tué ou planté, il redémarre. Arrêté à la main, il apparaît dans `systemctl --user --failed`. `scripts/test-service.sh` essaie tout ça pour de vrai, dans un dossier temporaire.
+
 ### Le journal
 Une ligne JSON par changement, que sonde pourra lire :
 ```json
@@ -40,11 +55,15 @@ Une ligne JSON par changement, que sonde pourra lire :
 - **Noms hostiles** : retours à la ligne, codes de terminal et octets non UTF-8 sont échappés.
 
 ## Limites
-- **Celui qui a mon compte peut réécrire la référence**, ou arrêter gardien. Une référence que d'autres comptes possèdent ou peuvent modifier est refusée, mais ça n'arrête pas un attaquant qui est déjà moi. Parade à la main : garder `sha256sum reference.json` ailleurs que sur ce PC.
+- **Celui qui a mon compte peut réécrire la référence**, ou arrêter gardien. Rien ne l'en empêche sans root, mais il laisse des traces :
+  - en marche, gardien surveille aussi sa référence et signale qu'elle a changé ;
+  - à chaque démarrage, il écrit l'empreinte de la référence dans le journal du système, comme chaque changement. Mon compte peut lire ce journal, pas le réécrire. Une empreinte différente sans que j'aie refait la référence, c'est quelqu'un d'autre : `journalctl --user -u gardien | grep référence`.
+  - Un attaquant qui devient root efface tout ça. Garder l'empreinte ailleurs que sur ce PC reste la seule vraie preuve.
 - **La photo doit être prise sur un PC sain** : ce qui est déjà modifié devient la norme.
 - **Un changement annulé en moins d'une seconde** peut passer inaperçu avec `-suivre`, ou entre deux lancements sans lui.
 - **Un attaquant qui change des milliers de fichiers** peut faire tourner le journal et en effacer le début (20 Mo gardés). C'est bruyant, mais la première ligne peut se perdre.
 - Pas surveillés : les ACL, les attributs étendus (dont les capacités posées par `setcap`), les dates.
+- **En service, root et les autres comptes se confondent** : vu de son isolement, tout ce qui n'est pas à moi appartient au compte 65534. Un fichier de root donné à un autre compte ne se voit donc pas. La référence est prise dans le même isolement, sinon chaque fichier de root semblerait changé.
 - Il tourne avec mes droits : ce que je ne peux pas lire est signalé « illisible », pas vérifié.
 
 ## Tests

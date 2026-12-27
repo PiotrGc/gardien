@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Essaie l'installation pour de vrai, sous systemd, sans toucher à la vraie : dossier temporaire, unité temporaire
+# « gardien-essai », fichiers témoins. Tout est enlevé à la fin, même après un échec.
+# Lancer :  bash scripts/test-service.sh     (il faut une session systemd : pas en CI)
+set -uo pipefail
+cd "$(dirname "$0")/.."
+export GARDIEN_ESSAI; GARDIEN_ESSAI=$(mktemp -d "$HOME/.cache/gardien-essai.XXXXXX") # pas /tmp : PrivateTmp le cache
+etat=$HOME/.local/state/gardien-essai j=$HOME/.local/state/gardien-essai/gardien.log echecs=0
+[ ! -e "$etat" ] || { echo "$etat existe déjà : le regarder et l'enlever d'abord."; exit 1; }
+nettoyer() { bash scripts/desinstaller.sh >/dev/null; rm -rf "$GARDIEN_ESSAI" "$etat"; }
+trap nettoyer EXIT
+
+verifier() { if [ "$2" -eq 0 ]; then echo "ok     $1"; else echo "ÉCHEC  $1"; echecs=$((echecs + 1)); fi; }
+# attendre MOTIF FICHIER : jusqu'à 10 secondes.
+attendre() { for _ in $(seq 100); do grep -qF -- "$1" "$2" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
+etat_service() { systemctl --user show gardien-essai -p "$1" --value; }
+
+t=$GARDIEN_ESSAI/temoins; mkdir "$t"; echo a > "$t/cle"
+printf '%s\n' "$t" /etc/passwd "$GARDIEN_ESSAI/absent" > "$GARDIEN_ESSAI/liste"
+bash scripts/installer.sh "$GARDIEN_ESSAI/liste" > "$GARDIEN_ESSAI/sortie" 2>&1
+verifier "installé et en marche" $?
+[ ! -s "$j" ]; verifier "aucune fausse alerte au démarrage (/etc/passwd compris)" $?
+[ "$(stat -c %a "$j") $(stat -c %a "$etat")" = "600 700" ]; verifier "journal en 600, dans un dossier en 700" $?
+
+echo b > "$t/cle"; attendre '"action":"modifie"' "$j"; verifier "fichier témoin modifié : dans le journal" $?
+ln -s /etc/shadow "$t/lien"; attendre '"cible":"/etc/shadow"' "$j"; verifier "lien ajouté : dans le journal" $?
+touch "$GARDIEN_ESSAI/absent"; attendre "/absent" "$j"; verifier "chemin absent apparu : dans le journal" $?
+
+pid=$(etat_service MainPID)
+grep -q '^NoNewPrivs:.1' "/proc/$pid/status" && grep -q '^Seccomp:.2' "/proc/$pid/status"; verifier "aucun nouveau droit, appels système filtrés" $?
+[ "$(readlink "/proc/$pid/ns/net")" != "$(readlink /proc/self/ns/net)" ]; verifier "sans réseau" $?
+[ "$(etat_service MemoryMax)" = 268435456 ]; verifier "mémoire bornée à 256 Mo" $?
+
+avant=$(wc -l < "$j")
+echo non | bash scripts/reference.sh > /dev/null; [ $? -eq 1 ] && [ ! -e "$GARDIEN_ESSAI/.config/gardien/reference.json.ancienne" ]
+verifier "référence refusée : rien ne change" $?
+echo oui | bash scripts/reference.sh > "$GARDIEN_ESSAI/sortie" 2>&1; code=$?
+[ $code -eq 0 ] && grep -q "/cle (contenu)" "$GARDIEN_ESSAI/sortie"; verifier "référence refaite, après avoir montré les changements" $?
+sleep 2; [ "$(etat_service ActiveState)" = active ] && ! tail -n +$((avant + 1)) "$j" | grep -v '/reference.json"' | grep -q .
+verifier "relancé sur la nouvelle référence, sans fausse alerte" $?
+
+kill -9 "$(etat_service MainPID)"; sleep 12; [ "$(etat_service ActiveState)" = active ]; verifier "tué : relancé tout seul" $?
+systemctl --user stop gardien-essai; systemctl --user --failed --plain --no-legend | grep -q gardien-essai
+verifier "arrêté à la main : visible dans « systemctl --user --failed »" $?
+bash scripts/desinstaller.sh > /dev/null; [ "$(etat_service LoadState)" = not-found ] && [ ! -e "$GARDIEN_ESSAI/.local/bin/gardien" ] && [ -s "$j" ]
+verifier "désinstallé, et le journal est resté" $?
+echo "Échecs : $echecs"; exit "$echecs"

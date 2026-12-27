@@ -9,8 +9,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -18,7 +20,7 @@ import (
 )
 
 // version est affichée par « gardien -version ». Elle suit les versions du plan (V0.1 → 0.1.0).
-const version = "0.2.0"
+const version = "0.4.0"
 
 // Les codes de sortie, comme ceux de diff : un script sait s'il faut s'inquiéter sans lire le texte.
 const (
@@ -101,7 +103,16 @@ func photographier(liste, reference string, sortie, erreurs io.Writer) (int, err
 // verifier compare l'état actuel à la référence, une fois ou en continu (suivi). Le journal est ouvert avant de
 // chercher : un journal impossible à écrire se voit même quand rien n'a changé.
 func verifier(ctx context.Context, reference, cheminJournal string, suivi bool, periode time.Duration, sortie, erreurs io.Writer) (int, error) {
-	chemins, avant, err := photo.Lire(reference)
+	// La référence est photographiée AVANT d'être lue : en continu, tout changement fait ensuite sera signalé.
+	reelle, err := filepath.EvalSymlinks(reference)
+	if err != nil {
+		return 0, err
+	}
+	if reelle, err = filepath.Abs(reelle); err != nil {
+		return 0, err
+	}
+	elleMeme := photo.Prendre([]string{reelle})
+	chemins, avant, err := photo.Lire(reelle)
 	if err != nil {
 		return 0, err
 	}
@@ -116,6 +127,13 @@ func verifier(ctx context.Context, reference, cheminJournal string, suivi bool, 
 		defer func() { r.j.f.Close() }()
 	}
 	if suivi {
+		// Celui qui veut cacher un changement modifie la référence, puis relance gardien. La modification se voit, puisque
+		// la référence est surveillée elle aussi. Et son empreinte est écrite à chaque démarrage : sous systemd, elle va
+		// dans le journal du système, que mon compte peut lire mais pas réécrire. Deux empreintes différentes sans que
+		// j'aie refait la référence = quelqu'un d'autre l'a fait.
+		chemins = append(chemins, reelle)
+		maps.Copy(avant, elleMeme)
+		fmt.Fprintf(erreurs, "gardien : référence SHA-256 %s\n", elleMeme[photo.Lisible(reelle)].SHA256)
 		return rienDeNeuf, suivre(ctx, chemins, avant, periode, r, erreurs)
 	}
 	changements := photo.Comparer(avant, photo.Prendre(chemins))

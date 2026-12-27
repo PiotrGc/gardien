@@ -4,6 +4,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,6 +89,27 @@ func TestSuivre(t *testing.T) {
 	if n := len(lignes(t, j)); n != strings.Count(sortie.String(), "\n") {
 		t.Errorf("%d lignes au journal, affiché :\n%s", n, sortie)
 	}
+}
+
+// TestReferenceSurveillee : modifier la référence pendant que gardien tourne se voit, et son empreinte est dite au
+// démarrage, telle que « sha256sum » la donne.
+func TestReferenceSurveillee(t *testing.T) {
+	_, liste, ref := preparer(t)
+	essayer(t, rienDeNeuf, "-liste", liste, "-photo", ref)
+	texte, err := os.ReadFile(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sortie, erreurs, arreter := demarrer(t, ref, "1h")
+	if attendu := fmt.Sprintf("référence SHA-256 %x\n", sha256.Sum256(texte)); !strings.Contains(erreurs.String(), attendu) {
+		t.Errorf("empreinte absente ou fausse : %s", erreurs)
+	}
+	if sortie.String() != "" {
+		t.Errorf("signalé sans raison : %s", sortie)
+	}
+	os.WriteFile(ref, append(texte, '\n'), 0o600)
+	sortie.attendre(t, "modifie   "+ref+" (contenu, taille)\n")
+	arreter()
 }
 
 // TestIllisibleModifie : un fichier illisible n'est pas répété, mais redit s'il est encore touché : sans empreinte, sa
