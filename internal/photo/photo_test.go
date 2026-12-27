@@ -232,9 +232,12 @@ func TestReference(t *testing.T) {
 	chemins := []string{filepath.Join(d, "x"), "/pas\n la"}
 	etats := Prendre(chemins)
 	doit(t, Ecrire(ref, chemins, etats))
-	relus, avant, err := Lire(ref)
-	if err != nil || strings.Join(relus, "|") != strings.Join(chemins, "|") || len(avant) != 2 || len(Comparer(avant, etats)) != 0 {
-		t.Fatalf("relecture : %q, %v, %v", relus, avant, err)
+	lue, err := Lire(ref)
+	if err != nil || strings.Join(lue.Chemins, "|") != strings.Join(chemins, "|") || len(lue.Etats) != 2 || len(Comparer(lue.Etats, etats)) != 0 {
+		t.Fatalf("relecture : %+v, %v", lue, err)
+	}
+	if texte, _ := os.ReadFile(ref); lue.SHA256 != sha(string(texte)) {
+		t.Errorf("empreinte de la référence : %s", lue.SHA256)
 	}
 	if info, _ := os.Stat(ref); info.Mode().Perm() != 0o600 {
 		t.Errorf("droits de la référence : %v", info.Mode())
@@ -247,12 +250,12 @@ func TestReference(t *testing.T) {
 		"sans chemins": `{"format":1,"etats":{}}`, "sans etats": `{"format":1,"chemins":["/a"]}`,
 		"relatif": `{"format":1,"chemins":["a"],"etats":{}}`, "champ inconnu": `{"format":1,"chemins":["/a"],"etats":{},"x":1}`,
 	} {
-		if _, _, err := Lire(ecrire(t, filepath.Join(d, "abimee"), contenu)); err == nil {
+		if _, err := Lire(ecrire(t, filepath.Join(d, "abimee"), contenu)); err == nil {
 			t.Errorf("référence %s acceptée", nom)
 		}
 	}
 	doit(t, os.Chmod(ref, 0o620))
-	if _, _, err := Lire(ref); err == nil {
+	if _, err := Lire(ref); err == nil {
 		t.Error("référence modifiable par le groupe acceptée")
 	}
 }

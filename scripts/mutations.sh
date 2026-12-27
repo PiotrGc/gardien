@@ -59,6 +59,7 @@ muter "référence écrasée" $F 'os.O_CREATE|os.O_EXCL' 'os.O_CREATE' $M
 muter "référence lisible par tous" $F '0o600)' '0o644)' $M
 muter "référence modifiable par d'autres acceptée" $F 'if info.Mode().Perm()&0o022 != 0 {' 'if false {' $M
 muter "référence d'un autre compte acceptée" $F 'return uid == 0 || uid == uint32(os.Geteuid())' 'return true || uid == 0' $M
+muter "empreinte d'autres octets" $F 'sha256.Sum256(texte)' 'sha256.Sum256(texte[1:])' $M
 muter "autre format accepté" $F 'r.Format != format ||' 'false ||' $M
 muter "« / » accepté" $F '|| filepath.Clean(chemin) == "/"' '|| false' $M
 M=.
@@ -123,7 +124,10 @@ partie=V0.4
 M=.
 F=main.go
 muter "référence pas surveillée" $F 'chemins = append(chemins, reelle)' '_ = append(chemins, reelle)' $M
-muter "référence signalée comme neuve" $F 'maps.Copy(avant, elleMeme)' 'maps.Copy(elleMeme, elleMeme)' $M
+muter "référence signalée comme neuve" $F 'avant[photo.Lisible(reelle)] = e' '_ = e' $M
+muter "liste différente : code 0" $F 'if listeChange || len(changements) > 0 {' 'if listeChange && false || len(changements) > 0 {' $M
+muter "chemin retiré de la liste : tu" $F 'if !slices.Contains(l.parmi, c) {' 'if !slices.Contains(l.parmi, c) && false {' $M
+muter "deux références différentes : code 0" $F 'if listeChange || len(changements) > 0 {' 'if listeChange {' $M
 
 wait
 cat "$dossier"/*.verdict

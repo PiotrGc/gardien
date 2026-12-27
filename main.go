@@ -9,10 +9,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -48,6 +48,7 @@ func lancer(ctx context.Context, args []string, sortie, erreurs io.Writer) int {
 	liste := options.String("liste", "", "avec -photo : le fichier des chemins à surveiller (un par ligne, absolus)")
 	prendre := options.String("photo", "", "crée cette référence à partir de -liste (refuse d'en écraser une)")
 	comparer := options.String("comparer", "", "compare l'état actuel à cette référence")
+	avec := options.String("avec", "", "avec -comparer : compare à cette autre référence, sans regarder le disque")
 	cheminJournal := options.String("journal", "", "avec -comparer : ajoute aussi chaque changement à ce journal (JSON, pour Sonde)")
 	suivi := options.Bool("suivre", false, "avec -comparer : continuer à surveiller (Ctrl+C pour arrêter)")
 	periode := options.Duration("periode", 5*time.Minute, "avec -suivre : contrôle complet au moins à cet intervalle (1s ou plus)")
@@ -62,9 +63,11 @@ func lancer(ctx context.Context, args []string, sortie, erreurs io.Writer) int {
 		fmt.Fprintln(sortie, "gardien", version)
 	case options.NArg() > 0:
 		err = fmt.Errorf("argument en trop : %q", options.Arg(0))
-	case *prendre != "" && *comparer == "" && *liste != "" && *cheminJournal == "" && !*suivi:
+	case *prendre != "" && *comparer == "" && *liste != "" && *cheminJournal == "" && !*suivi && *avec == "":
 		code, err = photographier(*liste, *prendre, sortie, erreurs)
-	case *comparer != "" && *prendre == "" && *liste == "" && *periode >= time.Second:
+	case *comparer != "" && *avec != "" && *prendre == "" && *liste == "" && *cheminJournal == "" && !*suivi:
+		code, err = comparerDeux(*comparer, *avec, sortie)
+	case *comparer != "" && *avec == "" && *prendre == "" && *liste == "" && *periode >= time.Second:
 		code, err = verifier(ctx, *comparer, *cheminJournal, *suivi, *periode, sortie, erreurs)
 	default:
 		err = errors.New("choisir -liste chemins.txt -photo reference.json, ou -comparer reference.json (avec -suivre pour continuer, -periode d'au moins 1s)")
@@ -112,10 +115,11 @@ func verifier(ctx context.Context, reference, cheminJournal string, suivi bool, 
 		return 0, err
 	}
 	elleMeme := photo.Prendre([]string{reelle})
-	chemins, avant, err := photo.Lire(reelle)
+	lue, err := photo.Lire(reelle)
 	if err != nil {
 		return 0, err
 	}
+	chemins, avant := lue.Chemins, lue.Etats
 	r := &rapport{sortie: sortie}
 	if cheminJournal != "" {
 		if err := horsSurveillance(cheminJournal, chemins); err != nil {
@@ -132,8 +136,10 @@ func verifier(ctx context.Context, reference, cheminJournal string, suivi bool, 
 		// dans le journal du système, que mon compte peut lire mais pas réécrire. Deux empreintes différentes sans que
 		// j'aie refait la référence = quelqu'un d'autre l'a fait.
 		chemins = append(chemins, reelle)
-		maps.Copy(avant, elleMeme)
-		fmt.Fprintf(erreurs, "gardien : référence SHA-256 %s\n", elleMeme[photo.Lisible(reelle)].SHA256)
+		e := elleMeme[photo.Lisible(reelle)]
+		e.SHA256 = lue.SHA256 // celle de ce qui a vraiment été lu : un échange entre les deux lignes se verra
+		avant[photo.Lisible(reelle)] = e
+		fmt.Fprintf(erreurs, "gardien : référence SHA-256 %s\n", lue.SHA256)
 		return rienDeNeuf, suivre(ctx, chemins, avant, periode, r, erreurs)
 	}
 	changements := photo.Comparer(avant, photo.Prendre(chemins))
@@ -141,6 +147,41 @@ func verifier(ctx context.Context, reference, cheminJournal string, suivi bool, 
 		return 0, err
 	}
 	if len(changements) > 0 {
+		return aRegarder, nil
+	}
+	return rienDeNeuf, nil
+}
+
+// comparerDeux dit ce qui change d'une référence à l'autre, liste des chemins comprise. scripts/reference.sh s'en sert
+// pour faire accepter EXACTEMENT la photo qui deviendra la référence : comparer au disque, puis photographier après le
+// « oui », laisserait passer ce qui change entre les deux.
+func comparerDeux(ancienne, nouvelle string, sortie io.Writer) (int, error) {
+	a, err := photo.Lire(ancienne)
+	if err != nil {
+		return 0, fmt.Errorf("%s : %w", ancienne, err)
+	}
+	b, err := photo.Lire(nouvelle)
+	if err != nil {
+		return 0, fmt.Errorf("%s : %w", nouvelle, err)
+	}
+	listeChange := false
+	// Un chemin retiré de la liste rend gardien aveugle, et rien d'autre ne le montrerait s'il est absent du disque.
+	for _, l := range []struct {
+		texte       string
+		dans, parmi []string
+	}{{"plus surveillé", a.Chemins, b.Chemins}, {"surveillé en plus", b.Chemins, a.Chemins}} {
+		for _, c := range l.dans {
+			if !slices.Contains(l.parmi, c) {
+				fmt.Fprintf(sortie, "%s : %s\n", l.texte, photo.Lisible(c))
+				listeChange = true
+			}
+		}
+	}
+	changements := photo.Comparer(a.Etats, b.Etats)
+	if err := (&rapport{sortie: sortie}).ecrire(changements); err != nil {
+		return 0, err
+	}
+	if listeChange || len(changements) > 0 {
 		return aRegarder, nil
 	}
 	return rienDeNeuf, nil

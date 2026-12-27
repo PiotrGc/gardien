@@ -5,28 +5,39 @@
 source "$(dirname "$0")/service.sh"
 [ -f "$unite" ] || { echo "gardien n'est pas installé : bash scripts/installer.sh"; exit 1; }
 
-# isole CODES COMMANDE… : lance une commande dans l'isolement du service, lu dans son unité. Seul le dossier de
-# configuration y est ouvert en écriture. CODES : les codes de sortie acceptés.
-isole() {
-  local codes=$1 options=() code=0; shift
-  while read -r ligne; do options+=(-p "$ligne"); done \
-    < <(sed -n '/^# --- isolement/,/^# --- fin/{/^[A-Z]/p}' "$unite")
-  [ "${#options[@]}" -ge 10 ] || { echo "Isolement introuvable dans $unite."; exit 1; }
-  systemd-run --user --wait --pipe --collect --quiet "${options[@]}" -p UMask=0077 -p "ReadWritePaths=$config" "$@" || code=$?
-  [[ " $codes " == *" $code "* ]] || { echo "gardien a échoué (code $code)."; exit 1; }
-}
+# L'isolement du service, lu dans son unité. Seul le dossier de configuration y est ouvert en écriture.
+options=()
+while read -r ligne; do options+=(-p "$ligne"); done \
+  < <(sed -n '/^# --- isolement/,/^# --- fin/{/^[A-Z]/p}' "$unite")
+[ "${#options[@]}" -ge 10 ] || { echo "Isolement introuvable dans $unite."; exit 1; }
 
+# 1. La nouvelle photo, à côté : tant que rien n'est accepté, la référence en service ne bouge pas.
+nouvelle=$config/nouvelle.json
+rm -f "$nouvelle"
+trap 'rm -f "$nouvelle"' EXIT
+systemd-run --user --wait --pipe --collect --quiet "${options[@]}" -p UMask=0077 -p "ReadWritePaths=$config" \
+  "$binaire" -liste "$config/chemins.txt" -photo "$nouvelle" || true
+# Le code de sortie ne suffit pas : systemd-run rend 1 aussi bien pour « fichier illisible » que pour « rien lancé ».
+# C'est la photo qui compte : gardien ne l'écrit qu'en entier, et la relire vérifie qu'elle est bonne.
+"$binaire" -comparer "$nouvelle" -avec "$nouvelle" > /dev/null || [ $? -eq 1 ] \
+  || { echo "La photo a échoué : référence inchangée."; exit 1; }
+
+# 2. Ce qui est montré est CETTE photo, pas le disque : ce qui change pendant que je lis n'y entre pas, et gardien le
+# signalera au redémarrage.
 if [ -f "$config/reference.json" ]; then
-  echo "Changements depuis la référence actuelle :"
-  isole "0 1" "$binaire" -comparer "$config/reference.json"
-  read -rp "Tous ces changements sont-ils voulus ? (oui/non) " reponse
-  [ "$reponse" = oui ] || { echo "Référence inchangée."; exit 1; }
+  echo "Ce que la nouvelle référence change :"
+  code=0; "$binaire" -comparer "$config/reference.json" -avec "$nouvelle" || code=$?
+  case $code in
+    0) echo "(rien)" ;;
+    1) read -rp "Tous ces changements sont-ils voulus ? (oui/non) " reponse
+       [ "$reponse" = oui ] || { echo "Référence inchangée."; exit 1; } ;;
+    *) echo "Comparaison impossible : référence inchangée."; exit 1 ;;
+  esac
+  mv "$config/reference.json" "$config/reference.json.ancienne"
 fi
-# La nouvelle est prise à côté, puis mise en place : s'il y a une erreur, l'ancienne n'a pas bougé.
-rm -f "$config/nouvelle.json"
-isole "0 1" "$binaire" -liste "$config/chemins.txt" -photo "$config/nouvelle.json"
-[ ! -f "$config/reference.json" ] || mv "$config/reference.json" "$config/reference.json.ancienne"
-mv "$config/nouvelle.json" "$config/reference.json"
+
+# 3. La même photo devient la référence.
+mv "$nouvelle" "$config/reference.json"
 echo "Référence : $(sha256sum "$config/reference.json" | cut -d' ' -f1)"
 echo "Cette empreinte est à garder ailleurs que sur ce PC."
 systemctl --user reset-failed "$nom" 2>/dev/null || true

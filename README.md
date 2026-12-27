@@ -12,6 +12,7 @@ bash scripts/go.sh go build -trimpath -ldflags="-s -w" -o gardien .
 ./gardien -comparer reference.json                   # ce qui a changé depuis
 ./gardien -comparer reference.json -journal gardien.log   # et une ligne JSON par changement
 ./gardien -comparer reference.json -journal gardien.log -suivre   # sans s'arrêter (Ctrl+C)
+./gardien -comparer reference.json -avec autre.json  # deux références entre elles, sans lire le disque
 ```
 ```
 ajoute    /home/exemple/.config/systemd/user/maj.service
@@ -37,7 +38,7 @@ bash scripts/desinstaller.sh            # enlève le service et le programme
 | Liste et référence | `~/.config/gardien/` |
 | Service | `~/.config/systemd/user/gardien.service` |
 
-Le service ne peut écrire que dans son dossier de journal. Il n'a ni réseau, ni nouveau droit possible, et 256 Mo de mémoire au plus. Tué ou planté, il redémarre. Arrêté à la main, il apparaît dans `systemctl --user --failed`. `scripts/test-service.sh` essaie tout ça pour de vrai, dans un dossier temporaire.
+Le service ne peut écrire que dans son dossier de journal. Il n'a ni réseau, ni nouveau droit possible, et 256 Mo de mémoire au plus. `reference.sh` prend d'abord la nouvelle photo, montre ce qu'elle change (chemins retirés de la liste compris), et c'est exactement elle qui devient la référence si je réponds oui. Tué ou planté, il redémarre. Arrêté à la main, il apparaît dans `systemctl --user --failed`. `scripts/test-service.sh` essaie tout ça pour de vrai, dans un dossier temporaire.
 
 ### Le journal
 Une ligne JSON par changement, que sonde pourra lire :

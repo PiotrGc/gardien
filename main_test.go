@@ -95,6 +95,30 @@ func TestPhotoPuisComparer(t *testing.T) {
 	essayer(t, enErreur, "-liste", liste, "-photo", ref) // jamais écrasée
 }
 
+// TestComparerDeux : ce qui change d'une référence à l'autre, dont un chemin retiré de la liste, sans lire le disque.
+func TestComparerDeux(t *testing.T) {
+	d, liste, ref := preparer(t)
+	essayer(t, rienDeNeuf, "-liste", liste, "-photo", ref)
+	if sortie, _ := essayer(t, rienDeNeuf, "-comparer", ref, "-avec", ref); sortie != "" {
+		t.Errorf("la même, mais : %q", sortie)
+	}
+	os.WriteFile(filepath.Join(d, "cle"), []byte("CONTENU-CHANGE"), 0o600)
+	os.WriteFile(liste, []byte(d+"\n/nouveau\n"), 0o600)
+	essayer(t, rienDeNeuf, "-liste", liste, "-photo", ref+"2")
+	os.Remove(filepath.Join(d, "cle")) // le disque ne compte pas
+	sortie, _ := essayer(t, aRegarder, "-comparer", ref, "-avec", ref+"2")
+	if attendu := "plus surveillé : " + filepath.Join(d, "..", "pas-encore") + "\nsurveillé en plus : /nouveau\nmodifie   " + d + "/cle (contenu)\n"; sortie != attendu {
+		t.Errorf("obtenu :\n%sattendu :\n%s", sortie, attendu)
+	}
+	essayer(t, enErreur, "-comparer", ref, "-avec", liste)
+	// Une seule sorte de différence à la fois : chacune suffit à changer le code de sortie.
+	essayer(t, rienDeNeuf, "-liste", liste, "-photo", ref+"3")
+	essayer(t, aRegarder, "-comparer", ref+"2", "-avec", ref+"3") // même liste, « cle » supprimée
+	os.WriteFile(liste, []byte(d+"\n/autre\n"), 0o600)
+	essayer(t, rienDeNeuf, "-liste", liste, "-photo", ref+"4")
+	essayer(t, aRegarder, "-comparer", ref+"3", "-avec", ref+"4") // mêmes fichiers, autre liste
+}
+
 // TestPhotoIllisible : la photo est prise, mais le code et le message disent qu'elle est incomplète.
 func TestPhotoIllisible(t *testing.T) {
 	d, liste, ref := preparer(t)
@@ -108,7 +132,7 @@ func TestPhotoIllisible(t *testing.T) {
 func TestMauvaisesOptions(t *testing.T) {
 	_, liste, ref := preparer(t)
 	for _, args := range [][]string{{}, {"-photo", ref}, {"-liste", liste}, {"-comparer", ref}, {"-liste", liste, "-photo", ref, "-comparer", ref}, {"-liste", liste, "-photo", ref, "enplus"}, {"-inconnue"},
-		{"-liste", liste, "-photo", ref, "-suivre"}, {"-comparer", ref, "-suivre", "-periode", "0s"}} {
+		{"-liste", liste, "-photo", ref, "-avec", ref}, {"-comparer", ref, "-avec", ref, "-suivre"}, {"-liste", liste, "-photo", ref, "-suivre"}, {"-comparer", ref, "-suivre", "-periode", "0s"}} {
 		essayer(t, enErreur, args...)
 	}
 	if _, err := os.Stat(ref); err == nil {

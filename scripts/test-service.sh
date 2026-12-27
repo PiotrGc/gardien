@@ -34,10 +34,20 @@ grep -q '^NoNewPrivs:.1' "/proc/$pid/status" && grep -q '^Seccomp:.2' "/proc/$pi
 avant=$(wc -l < "$j")
 echo non | bash scripts/reference.sh > /dev/null; [ $? -eq 1 ] && [ ! -e "$GARDIEN_ESSAI/.config/gardien/reference.json.ancienne" ]
 verifier "référence refusée : rien ne change" $?
-echo oui | bash scripts/reference.sh > "$GARDIEN_ESSAI/sortie" 2>&1; code=$?
+# Pendant que la question attend, le témoin change encore : ce changement-là n'a pas été montré.
+{ sleep 3; echo c > "$t/cle"; echo oui; } | bash scripts/reference.sh > "$GARDIEN_ESSAI/sortie" 2>&1; code=$?
 [ $code -eq 0 ] && grep -q "/cle (contenu)" "$GARDIEN_ESSAI/sortie"; verifier "référence refaite, après avoir montré les changements" $?
-sleep 2; [ "$(etat_service ActiveState)" = active ] && ! tail -n +$((avant + 1)) "$j" | grep -v '/reference.json"' | grep -q .
-verifier "relancé sur la nouvelle référence, sans fausse alerte" $?
+sleep 2; tail -n +$((avant + 1)) "$j" > "$GARDIEN_ESSAI/apres"
+[ "$(etat_service ActiveState)" = active ] && tail -1 "$GARDIEN_ESSAI/apres" | grep -q '/cle"'
+verifier "relancé, et le changement fait pendant la question est signalé" $?
+! grep -vE '/(reference.json|cle)"' "$GARDIEN_ESSAI/apres" | grep -q .; verifier "rien d'autre : aucune fausse alerte" $?
+
+sed -i '/absent/d' "$GARDIEN_ESSAI/.config/gardien/chemins.txt"
+echo non | bash scripts/reference.sh > "$GARDIEN_ESSAI/sortie"; grep -q "plus surveillé : .*/absent" "$GARDIEN_ESSAI/sortie"; verifier "chemin retiré de la liste : montré avant d'accepter" $?
+cp "$GARDIEN_ESSAI/.config/gardien/reference.json" "$GARDIEN_ESSAI/copie"
+echo relatif > "$GARDIEN_ESSAI/.config/gardien/chemins.txt"
+echo oui | bash scripts/reference.sh > /dev/null 2>&1; [ $? -eq 1 ] && cmp -s "$GARDIEN_ESSAI/copie" "$GARDIEN_ESSAI/.config/gardien/reference.json"
+verifier "photo impossible : la référence reste celle d'avant" $?
 
 kill -9 "$(etat_service MainPID)"; sleep 12; [ "$(etat_service ActiveState)" = active ]; verifier "tué : relancé tout seul" $?
 systemctl --user stop gardien-essai; systemctl --user --failed --plain --no-legend | grep -q gardien-essai

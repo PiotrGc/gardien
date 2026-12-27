@@ -5,9 +5,13 @@
 package photo
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,46 +85,59 @@ func Ecrire(fichier string, chemins []string, etats map[string]Etat) error {
 	return nil
 }
 
-// Lire relit une référence et rend ses chemins réels et ses états. Tout écart est une erreur : comparer avec une
-// référence abîmée dirait « rien n'a changé » à tort.
-func Lire(fichier string) ([]string, map[string]Etat, error) {
+// Lue est une référence relue : ses chemins réels, ses états, et l'empreinte des octets d'où ils viennent.
+type Lue struct {
+	Chemins []string
+	Etats   map[string]Etat
+	SHA256  string
+}
+
+// Lire relit une référence. Tout écart est une erreur : comparer avec une référence abîmée dirait « rien n'a changé »
+// à tort. L'empreinte est calculée sur les octets mêmes qui sont décodés : relire le fichier pour la calculer
+// laisserait le temps de l'échanger, et de faire annoncer la bonne empreinte pour une autre référence.
+func Lire(fichier string) (*Lue, error) {
 	f, err := os.OpenFile(fichier, os.O_RDONLY|syscall.O_NONBLOCK, 0) // ne pas attendre devant un tube
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	// Le propriétaire d'un fichier peut toujours le réécrire, quels que soient ses droits : moi ou root, personne d'autre.
 	if uid := info.Sys().(*syscall.Stat_t).Uid; !deConfiance(uid) || !info.Mode().IsRegular() {
-		return nil, nil, fmt.Errorf("la référence appartient à un autre compte (UID %d), ou n'est pas un fichier ordinaire", uid)
+		return nil, fmt.Errorf("la référence appartient à un autre compte (UID %d), ou n'est pas un fichier ordinaire", uid)
 	}
 	if info.Mode().Perm()&0o022 != 0 {
-		return nil, nil, fmt.Errorf("référence modifiable par d'autres comptes (%04o) : chmod 600, et vérifier qui a pu y écrire", info.Mode().Perm())
+		return nil, fmt.Errorf("référence modifiable par d'autres comptes (%04o) : chmod 600, et vérifier qui a pu y écrire", info.Mode().Perm())
+	}
+	texte, err := io.ReadAll(f)
+	if err != nil {
+		return nil, err
 	}
 	var r Reference
-	d := json.NewDecoder(f)
+	d := json.NewDecoder(bytes.NewReader(texte))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&r); err != nil {
-		return nil, nil, fmt.Errorf("référence illisible : %w", err)
+		return nil, fmt.Errorf("référence illisible : %w", err)
 	}
 	if r.Format != format || len(r.Chemins) == 0 || r.Etats == nil {
-		return nil, nil, errors.New("référence incomplète ou d'un autre format")
+		return nil, errors.New("référence incomplète ou d'un autre format")
 	}
-	var chemins []string
+	somme := sha256.Sum256(texte)
+	lue := &Lue{Etats: r.Etats, SHA256: hex.EncodeToString(somme[:])}
 	for _, c := range r.Chemins {
 		reel, err := Reel(c)
 		if err == nil {
 			err = verifier(reel)
 		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("référence : chemin invalide : %w", err)
+			return nil, fmt.Errorf("référence : chemin invalide : %w", err)
 		}
-		chemins = append(chemins, reel)
+		lue.Chemins = append(lue.Chemins, reel)
 	}
-	return chemins, r.Etats, nil
+	return lue, nil
 }
 
 // deConfiance dit si ce compte a le droit de posséder la référence.
