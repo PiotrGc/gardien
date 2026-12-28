@@ -3,6 +3,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,10 +134,39 @@ func TestPhotoIllisible(t *testing.T) {
 func TestMauvaisesOptions(t *testing.T) {
 	_, liste, ref := preparer(t)
 	for _, args := range [][]string{{}, {"-photo", ref}, {"-liste", liste}, {"-comparer", ref}, {"-liste", liste, "-photo", ref, "-comparer", ref}, {"-liste", liste, "-photo", ref, "enplus"}, {"-inconnue"},
-		{"-liste", liste, "-photo", ref, "-avec", ref}, {"-comparer", ref, "-avec", ref, "-suivre"}, {"-liste", liste, "-photo", ref, "-suivre"}, {"-comparer", ref, "-suivre", "-periode", "0s"}} {
+		{"-liste", liste, "-photo", ref, "-avec", ref}, {"-comparer", ref, "-avec", ref, "-suivre"}, {"-liste", liste, "-photo", ref, "-suivre"}, {"-comparer", ref, "-suivre", "-periode", "0s"},
+		{"-liste", liste, "-photo", ref, "-attendue", "00"}} {
 		essayer(t, enErreur, args...)
 	}
 	if _, err := os.Stat(ref); err == nil {
 		t.Error("une référence a été créée malgré tout")
 	}
+}
+
+// TestEmpreinteAttendue : la bonne empreinte laisse comparer. Une référence refaite par quelqu'un d'autre est refusée, une
+// fois comme en continu, avant de dire quoi que ce soit sur les fichiers.
+func TestEmpreinteAttendue(t *testing.T) {
+	d, liste, ref := preparer(t)
+	essayer(t, rienDeNeuf, "-liste", liste, "-photo", ref)
+	texte, err := os.ReadFile(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bonne := fmt.Sprintf("%x", sha256.Sum256(texte))
+	essayer(t, rienDeNeuf, "-comparer", ref, "-attendue", bonne)
+	essayer(t, rienDeNeuf, "-comparer", ref, "-attendue", strings.ToUpper(bonne))
+	essayer(t, enErreur, "-comparer", ref, "-attendue", bonne[:63]) // recopiée sans son dernier caractère
+
+	// L'attaque : changer le fichier, puis refaire la référence. Sans -attendue, plus rien ne se voit.
+	os.WriteFile(filepath.Join(d, "cle"), []byte("CONTENU-CHANGE"), 0o600)
+	os.Remove(ref)
+	essayer(t, rienDeNeuf, "-liste", liste, "-photo", ref)
+	essayer(t, rienDeNeuf, "-comparer", ref)
+	for _, enPlus := range [][]string{nil, {"-suivre"}} {
+		sortie, erreurs := essayer(t, enErreur, append([]string{"-comparer", ref, "-attendue", bonne}, enPlus...)...)
+		if sortie != "" || !strings.Contains(erreurs, "n'est PAS celle attendue") || !strings.Contains(erreurs, bonne) {
+			t.Errorf("%v : %q %q", enPlus, sortie, erreurs)
+		}
+	}
+	essayer(t, enErreur, "-comparer", ref, "-avec", ref, "-attendue", bonne)
 }

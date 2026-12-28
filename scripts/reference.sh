@@ -39,6 +39,7 @@ fi
 # 3. La même photo devient la référence.
 mv "$nouvelle" "$config/reference.json"
 echo "Référence : $(sha256sum "$config/reference.json" | cut -d' ' -f1)"
-echo "Cette empreinte est à garder ailleurs que sur ce PC."
+echo "Cette empreinte est à garder ailleurs que sur ce PC (téléphone, papier). Pour la vérifier plus tard :"
+echo "  $binaire -comparer $config/reference.json -attendue EMPREINTE"
 systemctl --user reset-failed "$nom" 2>/dev/null || true
 systemctl --user restart "$nom"

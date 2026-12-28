@@ -134,6 +134,14 @@ partie=V0.5
 M=.
 muter "après la rotation, écrit dans l'ancien" journal.go '*j = *neuf' '_ = neuf' $M
 
+# ---------- V0.6 : l'empreinte gardée ailleurs ----------
+partie=V0.6
+M=.
+F=main.go
+muter "empreinte pas vérifiée" $F 'if attendue != "" && !strings.EqualFold(attendue, lue.SHA256) {' 'if attendue != "" && !strings.EqualFold(attendue, attendue) {' $M
+muter "début d'empreinte accepté" $F '!strings.EqualFold(attendue, lue.SHA256)' '!strings.HasPrefix(lue.SHA256, strings.ToLower(attendue))' $M
+muter "majuscules refusées" $F '!strings.EqualFold(attendue, lue.SHA256)' 'strings.TrimSpace(attendue) != lue.SHA256' $M
+
 wait
 cat "$dossier"/*.verdict
 problemes=$(cat "$dossier"/*.verdict | grep -vc '^DÉTECTÉE')

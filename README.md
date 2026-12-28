@@ -12,6 +12,7 @@ bash scripts/go.sh go build -trimpath -ldflags="-s -w" -o gardien .
 ./gardien -comparer reference.json                   # ce qui a changé depuis
 ./gardien -comparer reference.json -journal gardien.log   # et une ligne JSON par changement
 ./gardien -comparer reference.json -journal gardien.log -suivre   # sans s'arrêter (Ctrl+C)
+./gardien -comparer reference.json -attendue 9f2c…   # refuse une référence refaite par quelqu'un d'autre
 ./gardien -comparer reference.json -avec autre.json  # deux références entre elles, sans lire le disque
 ```
 ```
@@ -59,7 +60,7 @@ Une ligne JSON par changement, que sonde pourra lire :
 - **Celui qui a mon compte peut réécrire la référence**, ou arrêter gardien. Rien ne l'en empêche sans root, mais il laisse des traces :
   - en marche, gardien surveille aussi sa référence et signale qu'elle a changé ;
   - à chaque démarrage, il écrit l'empreinte de la référence dans le journal du système, comme chaque changement. Mon compte peut lire ce journal, pas le réécrire. Une empreinte différente sans que j'aie refait la référence, c'est quelqu'un d'autre : `journalctl --user -u gardien | grep référence`.
-  - Un attaquant qui devient root efface tout ça. Garder l'empreinte ailleurs que sur ce PC reste la seule vraie preuve.
+  - Un attaquant qui devient root efface tout ça. Garder l'empreinte ailleurs que sur ce PC reste la seule vraie preuve : `reference.sh` l'affiche, je la note sur mon téléphone, et `-attendue` la compare. Avec une autre référence, gardien ne compare rien et sort en erreur (code 2). Ne pas l'écrire dans le service : celui qui refait la référence changerait aussi le service. Et un gardien remplacé dirait ce qu'il veut : en cas de doute, `sha256sum` depuis un système démarré sur une clé USB.
 - **La photo doit être prise sur un PC sain** : ce qui est déjà modifié devient la norme.
 - **Un changement annulé en moins d'une seconde** peut passer inaperçu avec `-suivre`, ou entre deux lancements sans lui.
 - **Un attaquant qui change des milliers de fichiers** peut faire tourner le journal et en effacer le début (20 Mo gardés). C'est bruyant, mais la première ligne peut se perdre.
