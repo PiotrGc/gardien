@@ -129,6 +129,11 @@ muter "liste différente : code 0" $F 'if listeChange || len(changements) > 0 {'
 muter "chemin retiré de la liste : tu" $F 'if !slices.Contains(l.parmi, c) {' 'if !slices.Contains(l.parmi, c) && false {' $M
 muter "deux références différentes : code 0" $F 'if listeChange || len(changements) > 0 {' 'if listeChange {' $M
 
+# ---------- V0.5 : la rotation en continu ----------
+partie=V0.5
+M=.
+muter "après la rotation, écrit dans l'ancien" journal.go '*j = *neuf' '_ = neuf' $M
+
 wait
 cat "$dossier"/*.verdict
 problemes=$(cat "$dossier"/*.verdict | grep -vc '^DÉTECTÉE')

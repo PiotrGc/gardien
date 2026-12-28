@@ -63,6 +63,8 @@ Une ligne JSON par changement, que sonde pourra lire :
 - **La photo doit être prise sur un PC sain** : ce qui est déjà modifié devient la norme.
 - **Un changement annulé en moins d'une seconde** peut passer inaperçu avec `-suivre`, ou entre deux lancements sans lui.
 - **Un attaquant qui change des milliers de fichiers** peut faire tourner le journal et en effacer le début (20 Mo gardés). C'est bruyant, mais la première ligne peut se perdre.
+- **Les tâches cron des comptes** sont dans `/var/spool/cron`, que seul root peut lire. Mis dans la liste, ce dossier serait dit « illisible » à chaque démarrage, sans rien surveiller. Les tâches du système (`/etc/cron.*`) sont lisibles : elles sont dans `exemples/chemins.txt`.
+- **Une mise à jour du système** change les modules PAM et parfois `/etc/pam.d` : gardien le dit, et la référence est à refaire.
 - Pas surveillés : les ACL, les attributs étendus (dont les capacités posées par `setcap`), les dates.
 - **En service, root et les autres comptes se confondent** : vu de son isolement, tout ce qui n'est pas à moi appartient au compte 65534. Un fichier de root donné à un autre compte ne se voit donc pas. La référence est prise dans le même isolement, sinon chaque fichier de root semblerait changé.
 - Il tourne avec mes droits : ce que je ne peux pas lire est signalé « illisible », pas vérifié.

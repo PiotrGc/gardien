@@ -1,8 +1,20 @@
 # Un chemin absolu par ligne : un fichier, ou un dossier surveillé avec tout ce qu'il contient.
 # Un chemin absent est accepté : s'il apparaît un jour, c'est un ajout.
+# .ssh entier : authorized_keys, mais aussi rc, que sshd exécute à chaque connexion.
 /home/exemple/.ssh
 /home/exemple/.bashrc
 /home/exemple/.config/systemd/user
 /home/exemple/.config/autostart
 /etc/ssh/sshd_config
 /etc/systemd/system
+# Ce qui se lance tout seul : à l'ouverture de ma session (autostart), ou à heure fixe (cron).
+/etc/xdg/autostart
+/etc/crontab
+/etc/cron.d
+/etc/cron.hourly
+/etc/cron.daily
+/etc/cron.weekly
+/etc/cron.monthly
+# PAM décide qui peut se connecter : ses réglages, et ses modules (sous Debian : /usr/lib/x86_64-linux-gnu/security).
+/etc/pam.d
+/usr/lib/security

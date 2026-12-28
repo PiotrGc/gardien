@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/PiotrGc/gardien/internal/photo"
 )
 
 // tampon garde ce que gardien affiche. Un verrou : le test lit pendant que gardien écrit.
@@ -166,5 +168,55 @@ func TestPeriode(t *testing.T) {
 	arreter()
 	if n := strings.Count(erreurs.String(), "pas de surveillance immédiate"); n != 1 {
 		t.Errorf("prévenu %d fois, attendu 1 :\n%s", n, erreurs)
+	}
+}
+
+// TestRotationEnContinu : le journal tourne pendant que gardien surveille. Rien ne se perd entre les deux fichiers, et la
+// suite va dans le neuf. Le journal est ouvert ici, et non par « -journal », pour qu'il tourne à 1 Ko au lieu de 10 Mo.
+func TestRotationEnContinu(t *testing.T) {
+	d, _, _ := preparer(t)
+	chemin := filepath.Join(filepath.Dir(d), "j.log")
+	j, err := ouvrirJournal(chemin, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, annuler := context.WithCancel(t.Context())
+	defer annuler()
+	sortie, erreurs, fini := &tampon{}, &tampon{}, make(chan error, 1)
+	go func() {
+		fini <- suivre(ctx, []string{d}, photo.Prendre([]string{d}), time.Hour, &rapport{sortie, j}, erreurs)
+	}()
+	erreurs.attendre(t, "surveillés")
+	ajoutes, tourne := 0, false
+	for ; ajoutes < 15 && !tourne; ajoutes++ {
+		_, err := os.Stat(chemin + ".1")
+		tourne = err == nil // et un dernier fichier est créé, après la rotation
+		nom := fmt.Sprintf("f%02d", ajoutes)
+		os.WriteFile(filepath.Join(d, nom), nil, 0o600)
+		sortie.attendre(t, d+"/"+nom+"\n")
+	}
+	annuler()
+	if err := <-fini; err != nil { // le journal n'est plus écrit : il peut être relu
+		t.Fatal(err)
+	}
+	j.f.Close()
+	if !tourne {
+		t.Fatalf("le journal n'a pas tourné en %d lignes", ajoutes)
+	}
+	vus := map[any]int{}
+	for _, l := range append(lignes(t, chemin+".1"), lignes(t, chemin)...) {
+		if l["action"] == "ajoute" {
+			vus[l["chemin"]]++
+		}
+	}
+	for i := range ajoutes {
+		if c := fmt.Sprintf("%s/f%02d", d, i); vus[c] != 1 {
+			t.Errorf("%s : %d fois au journal", c, vus[c])
+		}
+	}
+	for _, c := range []string{chemin, chemin + ".1"} {
+		if info, err := os.Stat(c); err != nil || info.Size() == 0 || info.Size() > 1000 {
+			t.Errorf("%s : %v, %v", c, info, err)
+		}
 	}
 }

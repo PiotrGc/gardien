@@ -20,7 +20,7 @@ import (
 )
 
 // version est affichée par « gardien -version ». Elle suit les versions du plan (V0.1 → 0.1.0).
-const version = "0.4.0"
+const version = "0.5.0"
 
 // Les codes de sortie, comme ceux de diff : un script sait s'il faut s'inquiéter sans lire le texte.
 const (
