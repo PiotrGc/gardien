@@ -8,9 +8,11 @@ export GARDIEN_ESSAI; GARDIEN_ESSAI=$(mktemp -d "$HOME/.cache/gardien-essai.XXXX
 etat=$HOME/.local/state/gardien-essai j=$HOME/.local/state/gardien-essai/gardien.log echecs=0
 # Un dossier du même nom dans ~/.config, comme dans la vraie installation : c'est lui qui trompe systemd (voir installer.sh).
 leurre=$HOME/.config/gardien-essai
-for d in "$etat" "$leurre"; do [ ! -e "$d" ] || { echo "$d existe déjà : le regarder et l'enlever d'abord."; exit 1; }; done
+# Réglage temporaire du service d'essai, posé à la fin. Si ma vraie liste surveille ce dossier, le vrai gardien le dira.
+complement=$XDG_RUNTIME_DIR/systemd/user/gardien-essai.service.d
+for d in "$etat" "$leurre" "$complement"; do [ ! -e "$d" ] || { echo "$d existe déjà : le regarder et l'enlever d'abord."; exit 1; }; done
 mkdir "$leurre"
-nettoyer() { bash scripts/desinstaller.sh >/dev/null; rm -rf "$GARDIEN_ESSAI" "$etat"; rm -rf "$leurre"; }
+nettoyer() { bash scripts/desinstaller.sh >/dev/null; rm -rf "$GARDIEN_ESSAI" "$etat"; rm -rf "$leurre" "$complement"; }
 trap nettoyer EXIT
 
 verifier() { if [ "$2" -eq 0 ]; then echo "ok     $1"; else echo "ÉCHEC  $1"; echecs=$((echecs + 1)); fi; }
@@ -27,7 +29,8 @@ bash scripts/desinstaller.sh > /dev/null; unlink "$etat"
 bash scripts/installer.sh "$GARDIEN_ESSAI/liste" > "$GARDIEN_ESSAI/sortie" 2>&1
 verifier "installé et en marche" $?
 [ -d "$etat" ] && [ ! -L "$etat" ] && [ -z "$(ls "$leurre")" ]; verifier "journal dans son propre dossier, pas dans ~/.config" $?
-[ ! -s "$j" ]; verifier "aucune fausse alerte au démarrage (/etc/passwd compris)" $?
+[ "$(grep -c '"action":"en_vie"' "$j")" = 1 ] && [ "$(wc -l < "$j")" = 1 ]
+verifier "un signe de vie, et aucune fausse alerte au démarrage (/etc/passwd compris)" $?
 [ "$(stat -c %a "$j") $(stat -c %a "$etat")" = "600 700" ]; verifier "journal en 600, dans un dossier en 700" $?
 
 echo b > "$t/cle"; attendre '"action":"modifie"' "$j"; verifier "fichier témoin modifié : dans le journal" $?
@@ -45,7 +48,7 @@ verifier "référence refusée : rien ne change" $?
 # Pendant que la question attend, le témoin change encore : ce changement-là n'a pas été montré.
 { sleep 3; echo c > "$t/cle"; echo oui; } | bash scripts/reference.sh > "$GARDIEN_ESSAI/sortie" 2>&1; code=$?
 [ $code -eq 0 ] && grep -q "/cle (contenu)" "$GARDIEN_ESSAI/sortie"; verifier "référence refaite, après avoir montré les changements" $?
-sleep 2; tail -n +$((avant + 1)) "$j" > "$GARDIEN_ESSAI/apres"
+sleep 2; tail -n +$((avant + 1)) "$j" | grep -v '"en_vie"' > "$GARDIEN_ESSAI/apres"
 [ "$(etat_service ActiveState)" = active ] && tail -1 "$GARDIEN_ESSAI/apres" | grep -q '/cle"'
 verifier "relancé, et le changement fait pendant la question est signalé" $?
 ! grep -vE '/(reference.json|cle)"' "$GARDIEN_ESSAI/apres" | grep -q .; verifier "rien d'autre : aucune fausse alerte" $?
@@ -78,6 +81,24 @@ verifier "mise à jour : liste, référence et journal gardés" $?
 kill -9 "$(etat_service MainPID)"; sleep 12; [ "$(etat_service ActiveState)" = active ]; verifier "tué : relancé tout seul" $?
 systemctl --user stop gardien-essai; systemctl --user --failed --plain --no-legend | grep -q gardien-essai
 verifier "arrêté à la main : visible dans « systemctl --user --failed »" $?
+
+# Le signe de vie. Un complément le met à une seconde, pour ne pas attendre cinq minutes, et enlève « ExecStop » et
+# « Restart » : c'est ce que ferait quelqu'un qui veut arrêter gardien sans aucun message de systemd.
+mkdir "$complement"
+printf '[Service]\nExecStart=\n%s -periode 1s\nExecStop=\nRestart=no\n' "$(grep '^ExecStart=' "$XDG_RUNTIME_DIR/systemd/user/gardien-essai.service")" > "$complement/essai.conf"
+systemctl --user daemon-reload; systemctl --user reset-failed gardien-essai; systemctl --user start gardien-essai
+signes() { grep -c '"action":"en_vie"' "$j"; }
+# bat : au moins deux signes de plus en 4 secondes. muet : aucun.
+bat() { local n; n=$(signes); sleep 4; [ "$(signes)" -ge $((n + 2)) ]; }
+muet() { local n; sleep 1; n=$(signes); sleep 4; [ "$(signes)" -eq "$n" ]; }
+bat; verifier "en marche : le signe de vie est régulier" $?
+pid=$(etat_service MainPID)
+kill -STOP "$pid"; muet && [ "$(etat_service ActiveState)" = active ]; verifier "gelé : systemd le croit actif, mais le signe de vie se tait" $?
+kill -CONT "$pid"; bat; verifier "dégelé : le signe de vie revient" $?
+depuis=$(date '+%F %T'); sleep 1
+kill "$pid"; muet; verifier "arrêté sans trace : le signe de vie se tait" $?
+[ -z "$(journalctl --user -q --since "$depuis" USER_UNIT=gardien-essai.service _SYSTEMD_USER_UNIT=init.scope -o cat)" ] && [ "$(etat_service ActiveState)" = inactive ]
+verifier "et systemd n'en a rien dit : seul ce silence le montre" $?
 bash scripts/desinstaller.sh > /dev/null; [ "$(etat_service LoadState)" = not-found ] && [ ! -e "$GARDIEN_ESSAI/.local/bin/gardien" ] && [ -s "$j" ]
 verifier "désinstallé, et le journal est resté" $?
 echo "Échecs : $echecs"; exit "$echecs"

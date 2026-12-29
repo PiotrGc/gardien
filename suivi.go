@@ -1,5 +1,6 @@
 // La surveillance en continu (option -suivre) : inotify réveille gardien, une nouvelle photo dit ce qui a changé.
-// Un contrôle périodique refait la même chose sans attendre de réveil, pour ce qu'inotify ne voit pas.
+// Un contrôle périodique refait la même chose sans attendre de réveil, pour ce qu'inotify ne voit pas. Il se termine par
+// un signe de vie dans le journal : c'est son absence qui montre un gardien arrêté ou gelé.
 package main
 
 import (
@@ -26,6 +27,11 @@ func suivre(ctx context.Context, chemins []string, avant map[string]photo.Etat, 
 	}
 	defer rev.Fermer()
 	p := poseur{rev, erreurs, map[string]bool{}}
+	// Une horloge que les réveils ne repoussent pas : sinon, écrire sans arrêt dans un dossier surveillé ferait taire le
+	// signe de vie, et donnerait une fausse alerte.
+	controle := time.NewTicker(periode)
+	defer controle.Stop()
+	signe := true // dès le démarrage, puis après chaque contrôle périodique
 	for premier := true; ; premier = false {
 		apres := p.photographier(chemins)
 		var nouveaux []photo.Changement
@@ -38,6 +44,14 @@ func suivre(ctx context.Context, chemins []string, avant map[string]photo.Etat, 
 			return err
 		}
 		avant = apres
+		// Écrit ici, et pas par une tâche à part : il prouve qu'une photo entière vient d'être prise, comparée et dite. Une
+		// tâche à part dirait encore « en vie » pendant que la surveillance est bloquée.
+		if signe && r.j != nil {
+			if err := r.j.ajouter(ligneJournal{Action: enVie}); err != nil {
+				return fmt.Errorf("journal : %w", err)
+			}
+			signe = false
+		}
 		if premier {
 			fmt.Fprintf(erreurs, "gardien : %d fichiers et dossiers surveillés\n", len(apres))
 		}
@@ -47,7 +61,8 @@ func suivre(ctx context.Context, chemins []string, avant map[string]photo.Etat, 
 			return nil
 		case err := <-rev.Panne:
 			return fmt.Errorf("inotify : %w", err)
-		case <-time.After(periode):
+		case <-controle.C:
+			signe = true
 		case <-rev.Signal:
 			select {
 			case <-ctx.Done():

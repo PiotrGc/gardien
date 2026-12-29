@@ -4,6 +4,18 @@
 /home/exemple/.ssh
 /home/exemple/.bashrc
 /home/exemple/.config/systemd/user
+# systemd lit aussi ces dossiers-ci : un complément posé là (gardien.service.d/x.conf) change un service sans toucher à son
+# fichier, et peut faire taire gardien. 1000 est mon numéro de compte (id -u). Souvent absents : c'est normal.
+/home/exemple/.config/systemd/user.control
+/home/exemple/.config/systemd/user.attached
+/home/exemple/.local/share/systemd/user
+/run/user/1000/systemd/user
+/run/user/1000/systemd/user.control
+/run/user/1000/systemd/user.attached
+# Le dossier « transient » entier change à chaque programme lancé : seulement ce qui peut y toucher gardien.
+/run/user/1000/systemd/transient/gardien.service
+/run/user/1000/systemd/transient/gardien.service.d
+/run/user/1000/systemd/transient/service.d
 /home/exemple/.config/autostart
 /etc/ssh/sshd_config
 /etc/systemd/system

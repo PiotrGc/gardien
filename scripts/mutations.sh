@@ -111,7 +111,7 @@ muter "droits pas surveillés" $F 'syscall.IN_ATTRIB |' '0 |' $M
 muter "pas de réveil" $F 'if r.compte(tampon[:n]) {' 'if r.compte(tampon[:n]) && false {' $M
 M=.
 F=suivi.go
-muter "pas de contrôle périodique" $F 'case <-time.After(periode):' 'case <-time.After(periode + time.Hour):' $M
+muter "pas de contrôle périodique" $F 'time.NewTicker(periode)' 'time.NewTicker(periode + time.Hour)' $M
 muter "illisible répété" $F 'if premier || c.Avant != c.Apres {' 'if true {' $M
 muter "comparé toujours à la référence" $F 'avant = apres' '_ = apres' $M
 muter "nouveaux dossiers pas surveillés" $F 'if e.Type != photo.Dossier {' 'if e.Type != "" {' $M
@@ -142,6 +142,18 @@ muter "empreinte pas vérifiée" $F 'if attendue != nil && *attendue != lue.SHA2
 muter "empreinte vide ou mal écrite : prise pour une attaque" $F 'case attendue != nil && !empreinteValide' 'case attendue == nil && !empreinteValide' $M
 muter "empreinte vide : pas vérifiée" $F 'attendue = &v' 'if v != "" { attendue = &v }' $M
 muter "majuscules refusées" $F 'v = strings.ToLower(v)' 'v = strings.TrimPrefix(v, "")' $M
+
+# ---------- V0.7 : le signe de vie ----------
+partie=V0.7
+M=.
+F=suivi.go
+muter "aucun signe après le démarrage" $F 'signe = true' 'signe = false' $M
+muter "pas de signe au démarrage" $F 'signe := true' 'signe := false' $M
+muter "un signe à chaque photo" $F 'signe = false' '_ = signe' $M
+muter "le bruit repousse le signe" $F 'case <-controle.C:' 'case <-time.After(periode):' $M
+muter "signe perdu en silence" $F 'ajouter(ligneJournal{Action: enVie}); err != nil {' 'ajouter(ligneJournal{Action: enVie}); err != nil && false {' $M
+muter "sans journal : plantage" $F 'if signe && r.j != nil {' 'if signe {' $M
+muter "chemin vide dans le signe" journal.go 'json:"chemin,omitempty"' 'json:"chemin"' $M
 
 wait
 cat "$dossier"/*.verdict

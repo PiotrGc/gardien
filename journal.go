@@ -1,6 +1,8 @@
-// Le journal : une ligne JSON par changement, pour Sonde. Lisible par son seul propriétaire, borné en taille.
+// Le journal : une ligne JSON par changement, pour Sonde, et un signe de vie régulier avec -suivre. Lisible par son seul
+// propriétaire, borné en taille.
 //
 //	{"ts":"2026-12-26T17:00:00.123Z","action":"modifie","chemin":"/home/exemple/.ssh/config","type":"fichier","champs":["contenu","droits"],"droits_avant":"0600","droits":"0644"}
+//	{"ts":"2026-12-26T17:05:00.123Z","action":"en_vie"}
 //
 // Il ne contient jamais le contenu d'un fichier, ni son empreinte : celle d'un secret très court (un code à quatre
 // chiffres) se retrouve en essayant toutes les possibilités. Les empreintes restent dans la référence.
@@ -24,13 +26,16 @@ const (
 	// maxChemin coupe un chemin géant : Sonde jette les lignes de plus de 64 Kio, et il suffirait sinon de dossiers
 	// très profonds pour qu'un ajout ne soit jamais vu. JSON écrit un octet en 6 au pire : deux chemins font 49 Kio.
 	maxChemin = 4096
+	// enVie est l'action du signe de vie. Sans lui, « rien à signaler » et « gardien arrêté ou gelé » se ressemblent.
+	enVie = "en_vie"
 )
 
-// ligneJournal est un changement. Sonde dépendra de ces noms de champs : ne pas les renommer.
+// ligneJournal est un changement, ou un signe de vie (heure et action seulement). Sonde dépend de ces noms de champs : ne
+// pas les renommer.
 type ligneJournal struct {
-	Heure       string   `json:"ts"`     // UTC, à la milliseconde : l'heure où gardien l'a VU
-	Action      string   `json:"action"` // ajoute, modifie, supprime, illisible
-	Chemin      string   `json:"chemin"` // passé par photo.Lisible, coupé à maxChemin
+	Heure       string   `json:"ts"`               // UTC, à la milliseconde : l'heure où gardien l'a VU
+	Action      string   `json:"action"`           // ajoute, modifie, supprime, illisible, en_vie
+	Chemin      string   `json:"chemin,omitempty"` // passé par photo.Lisible, coupé à maxChemin ; absent d'un signe de vie
 	Type        string   `json:"type,omitempty"`
 	Champs      []string `json:"champs,omitempty"`
 	DroitsAvant string   `json:"droits_avant,omitempty"`
@@ -71,11 +76,17 @@ func (j *journal) ecrire(c photo.Changement) error {
 	if c.Action == photo.Supprime {
 		etat = c.Avant // ce qu'était le fichier disparu
 	}
-	l := ligneJournal{Heure: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), Action: c.Action, Chemin: couper(c.Chemin),
-		Type: etat.Type, Champs: c.Champs, Droits: etat.Droits, Cible: couper(etat.Cible), Raison: etat.Erreur}
+	l := ligneJournal{Action: c.Action, Chemin: couper(c.Chemin), Type: etat.Type, Champs: c.Champs, Droits: etat.Droits,
+		Cible: couper(etat.Cible), Raison: etat.Erreur}
 	if c.Avant.Droits != etat.Droits {
 		l.DroitsAvant = c.Avant.Droits
 	}
+	return j.ajouter(l)
+}
+
+// ajouter met l'heure et écrit la ligne, en faisant tourner le journal s'il est plein.
+func (j *journal) ajouter(l ligneJournal) error {
+	l.Heure = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	texte, err := json.Marshal(l)
 	if err != nil {
 		return err

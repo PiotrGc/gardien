@@ -26,6 +26,15 @@ Code de sortie : 0 rien de neuf, 1 quelque chose à regarder, 2 une erreur. Apr�
 ### En continu
 Avec `-suivre`, inotify (le noyau) réveille gardien, qui reprend une photo une seconde plus tard et dit chaque nouveau changement une fois. inotify ne fait que réveiller : il peut perdre des événements, donc seule la photo compte. Un contrôle complet a aussi lieu toutes les 5 minutes (`-periode`). Un fichier resté illisible n'est redit que s'il est encore touché. Relancé, gardien redit tout ce qui diffère encore de la référence.
 
+### Le signe de vie
+Quand rien ne change, gardien n'a rien à dire. Arrêté ou gelé, non plus. Pour les distinguer, `-suivre` avec `-journal` écrit une ligne au démarrage, puis à la fin de chaque contrôle complet (`-periode`) :
+```json
+{"ts":"2026-12-26T17:05:00.123Z","action":"en_vie"}
+```
+Elle veut dire : « tout vient d'être relu, et ce qui a changé est écrit plus haut ». C'est son **absence** qui doit alerter, chez celui qui lit le journal. Avec la période de 5 minutes, il faut compter plus de 10 minutes de silence : au réveil d'une mise en veille, le signe suivant peut mettre 5 minutes à venir.
+
+**Mettre sonde à jour avant gardien** : jusqu'à la version 1.4.0, sonde prend cette ligne pour une ligne abîmée, et alerte.
+
 ### En service
 Un service systemd de mon compte, sans `sudo` :
 ```sh
@@ -41,10 +50,10 @@ bash scripts/desinstaller.sh            # enlève le service et le programme
 | Liste et référence | `~/.config/gardien/` |
 | Service | `~/.config/systemd/user/gardien.service` |
 
-Le service ne peut écrire que dans son dossier de journal. Il n'a ni réseau, ni nouveau droit possible, et 256 Mo de mémoire au plus. `reference.sh` prend d'abord la nouvelle photo, montre ce qu'elle change (chemins retirés de la liste compris), et c'est exactement elle qui devient la référence si je réponds oui. Tué ou planté, il redémarre. Arrêté à la main, il apparaît dans `systemctl --user --failed`. `scripts/test-service.sh` essaie tout ça pour de vrai, dans un dossier temporaire.
+Le service ne peut écrire que dans son dossier de journal. Il n'a ni réseau, ni nouveau droit possible, et 256 Mo de mémoire au plus. `reference.sh` prend d'abord la nouvelle photo, montre ce qu'elle change (chemins retirés de la liste compris), et c'est exactement elle qui devient la référence si je réponds oui. Tué ou planté, il redémarre. Arrêté à la main, il apparaît dans `systemctl --user --failed`. Gelé, ou arrêté par un réglage qui fait taire systemd, seul son signe de vie manque. `scripts/test-service.sh` essaie tout ça pour de vrai, dans un dossier temporaire.
 
 ### Le journal
-Une ligne JSON par changement, que sonde pourra lire :
+Une ligne JSON par changement, que sonde lit, en plus du signe de vie :
 ```json
 {"ts":"2026-12-26T17:00:00.123Z","action":"modifie","chemin":"/home/exemple/.ssh/config","type":"fichier","champs":["contenu","droits"],"droits_avant":"0600","droits":"0644"}
 ```
@@ -63,6 +72,7 @@ Une ligne JSON par changement, que sonde pourra lire :
   - en marche, gardien surveille aussi sa référence et signale qu'elle a changé ;
   - à chaque démarrage, il écrit l'empreinte de la référence dans le journal du système, comme chaque changement. Mon compte peut lire ce journal, pas le réécrire. Une empreinte différente sans que j'aie refait la référence, c'est quelqu'un d'autre : `journalctl --user -u gardien | grep référence`.
   - Un attaquant qui devient root efface tout ça. Garder l'empreinte ailleurs que sur ce PC reste la seule vraie preuve : `reference.sh` l'affiche, je la note sur mon téléphone, et `bash scripts/reference.sh EMPREINTE` la compare (option `-attendue`). Avec une autre référence, gardien ne compare rien et sort en erreur (code 2). Ne pas l'écrire dans le service : celui qui refait la référence changerait aussi le service. Et un gardien remplacé dirait ce qu'il veut : en cas de doute, `sha256sum` depuis un système démarré sur une clé USB.
+  - le signe de vie s'arrête avec lui. Mais le journal est à mon compte : un attaquant qui y est entré peut continuer à écrire de faux signes. Le signe montre une panne ou un arrêt simple, pas un attaquant qui l'imite.
 - **La photo doit être prise sur un PC sain** : ce qui est déjà modifié devient la norme.
 - **Un changement annulé en moins d'une seconde** peut passer inaperçu avec `-suivre`, ou entre deux lancements sans lui.
 - **Un attaquant qui change des milliers de fichiers** peut faire tourner le journal et en effacer le début (20 Mo gardés). C'est bruyant, mais la première ligne peut se perdre.

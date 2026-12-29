@@ -88,8 +88,9 @@ func TestSuivre(t *testing.T) {
 	if n := strings.Count(sortie.String(), "illisible "+d+"/ferme (permission denied)\n"); n != 1 {
 		t.Errorf("fichier illisible dit %d fois : %s", n, sortie)
 	}
-	if n := len(lignes(t, j)); n != strings.Count(sortie.String(), "\n") {
-		t.Errorf("%d lignes au journal, affiché :\n%s", n, sortie)
+	// Une ligne par changement affiché, et un seul signe de vie, celui du démarrage : la période est d'une heure.
+	if n, signes := len(lignes(t, j)), signesDeVie(t, j); signes != 1 || n-signes != strings.Count(sortie.String(), "\n") {
+		t.Errorf("%d lignes au journal, dont %d signes de vie, affiché :\n%s", n, signes, sortie)
 	}
 }
 
@@ -218,5 +219,64 @@ func TestRotationEnContinu(t *testing.T) {
 		if info, err := os.Stat(c); err != nil || info.Size() == 0 || info.Size() > 1000 {
 			t.Errorf("%s : %v, %v", c, info, err)
 		}
+	}
+}
+
+// signesDeVie compte les signes de vie d'un journal, et vérifie qu'ils ne contiennent que l'heure et l'action.
+func signesDeVie(t *testing.T, chemin string) (n int) {
+	t.Helper()
+	for _, l := range lignes(t, chemin) {
+		if l["action"] == "en_vie" {
+			n++
+			if ts, _ := l["ts"].(string); ts == "" || len(l) != 2 {
+				t.Errorf("signe de vie : %v", l)
+			}
+		}
+	}
+	return n
+}
+
+// TestSigneDeVie : un signe à chaque contrôle périodique, même quand rien ne change, et même quand quelqu'un écrit sans
+// arrêt dans un dossier surveillé : sinon il suffirait de faire du bruit pour faire taire le signe.
+func TestSigneDeVie(t *testing.T) {
+	for _, bruit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("bruit=%v", bruit), func(t *testing.T) {
+			t.Parallel()
+			d, liste, ref := preparer(t)
+			j := filepath.Join(filepath.Dir(d), "j.log")
+			essayer(t, rienDeNeuf, "-liste", liste, "-photo", ref)
+			_, _, arreter := demarrer(t, ref, "1s", "-journal", j)
+			for debut := time.Now(); signesDeVie(t, j) < 4; time.Sleep(50 * time.Millisecond) {
+				if bruit {
+					os.WriteFile(filepath.Join(d, "bruit"), []byte(time.Now().String()), 0o600)
+				}
+				if time.Since(debut) > 20*time.Second {
+					t.Fatalf("%d signes de vie en 20 s", signesDeVie(t, j))
+				}
+			}
+			arreter()
+		})
+	}
+}
+
+// TestSigneImpossible : un signe de vie qui ne peut pas être écrit arrête gardien, comme un changement perdu. Sans
+// journal, il n'y a pas de signe, et ce n'est pas une erreur.
+func TestSigneImpossible(t *testing.T) {
+	d := t.TempDir()
+	j, err := ouvrirJournal(filepath.Join(t.TempDir(), "j"), maxJournal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.f.Close() // joue le disque plein
+	ctx, annuler := context.WithTimeout(t.Context(), 3*time.Second)
+	defer annuler()
+	rien := photo.Prendre([]string{d}) // aucun changement : seul le signe est écrit
+	if err := suivre(ctx, []string{d}, rien, time.Hour, &rapport{&tampon{}, j}, &tampon{}); err == nil {
+		t.Error("signe de vie perdu en silence")
+	}
+	court, annuler := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer annuler()
+	if err := suivre(court, []string{d}, rien, time.Hour, &rapport{&tampon{}, nil}, &tampon{}); err != nil {
+		t.Errorf("sans journal : %v", err)
 	}
 }

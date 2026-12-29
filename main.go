@@ -22,7 +22,7 @@ import (
 )
 
 // version est affichée par « gardien -version ». Elle suit les versions du plan (V0.1 → 0.1.0).
-const version = "0.6.0"
+const version = "0.7.0"
 
 // empreinteValide : une empreinte SHA-256 entière, déjà mise en minuscules.
 var empreinteValide = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -54,7 +54,7 @@ func lancer(ctx context.Context, args []string, sortie, erreurs io.Writer) int {
 	prendre := options.String("photo", "", "crée cette référence à partir de -liste (refuse d'en écraser une)")
 	comparer := options.String("comparer", "", "compare l'état actuel à cette référence")
 	avec := options.String("avec", "", "avec -comparer : compare à cette autre référence, sans regarder le disque")
-	cheminJournal := options.String("journal", "", "avec -comparer : ajoute aussi chaque changement à ce journal (JSON, pour Sonde)")
+	cheminJournal := options.String("journal", "", "avec -comparer : ajoute aussi chaque changement à ce journal (JSON, pour Sonde), et un signe de vie avec -suivre")
 	// nil : pas demandée. Une empreinte demandée mais VIDE (variable oubliée dans un script) doit être refusée : la prendre
 	// pour « pas demandée » ferait croire que la référence a été vérifiée.
 	var attendue *string
@@ -64,7 +64,7 @@ func lancer(ctx context.Context, args []string, sortie, erreurs io.Writer) int {
 		return nil
 	})
 	suivi := options.Bool("suivre", false, "avec -comparer : continuer à surveiller (Ctrl+C pour arrêter)")
-	periode := options.Duration("periode", 5*time.Minute, "avec -suivre : contrôle complet au moins à cet intervalle (1s ou plus)")
+	periode := options.Duration("periode", 5*time.Minute, "avec -suivre : contrôle complet et signe de vie à cet intervalle (1s ou plus)")
 	if err := options.Parse(args); err != nil {
 		return enErreur
 	}
