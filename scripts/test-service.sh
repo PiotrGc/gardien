@@ -57,6 +57,24 @@ echo relatif > "$GARDIEN_ESSAI/.config/gardien/chemins.txt"
 echo oui | bash scripts/reference.sh > /dev/null 2>&1; [ $? -eq 1 ] && cmp -s "$GARDIEN_ESSAI/copie" "$GARDIEN_ESSAI/.config/gardien/reference.json"
 verifier "photo impossible : la référence reste celle d'avant" $?
 
+# L'empreinte notée ailleurs. /etc/passwd est à root : hors de l'isolement, il semblerait avoir changé de propriétaire.
+r=$GARDIEN_ESSAI/.config/gardien/reference.json empreinte=$(sha256sum "$GARDIEN_ESSAI/.config/gardien/reference.json" | cut -d' ' -f1)
+bash scripts/reference.sh "$empreinte" > "$GARDIEN_ESSAI/sortie" 2>&1; [ $? -eq 1 ] && [ "$(grep -c . "$GARDIEN_ESSAI/sortie")" = 1 ] && grep -q "/cle (contenu)" "$GARDIEN_ESSAI/sortie"
+verifier "bonne empreinte : le vrai changement, et lui seul" $?
+bash scripts/reference.sh "${empreinte//[0-4]/f}" > "$GARDIEN_ESSAI/sortie" 2>&1; [ $? -eq 2 ] && grep -q "n'est PAS celle attendue" "$GARDIEN_ESSAI/sortie"
+verifier "autre empreinte : refusée" $?
+bash scripts/reference.sh "" > /dev/null 2>&1; [ $? -eq 2 ]; verifier "empreinte vide : refusée" $?
+
+# Mise à jour sans personne pour répondre : la liste, la référence et le journal restent, le nouveau programme tourne.
+printf '%s\n' "$t" /etc/passwd "$GARDIEN_ESSAI/absent" > "$GARDIEN_ESSAI/.config/gardien/chemins.txt"
+cp "$GARDIEN_ESSAI/.config/gardien/chemins.txt" "$GARDIEN_ESSAI/liste-avant"; cp "$j" "$GARDIEN_ESSAI/journal-avant"; pid=$(etat_service MainPID)
+bash scripts/installer.sh < /dev/null > "$GARDIEN_ESSAI/sortie" 2>&1; code=$?
+[ $code -eq 0 ] && grep -q "ancienne référence est gardée" "$GARDIEN_ESSAI/sortie" && [ "$(etat_service MainPID)" != "$pid" ] && [ "$(etat_service ActiveState)" = active ]
+verifier "mise à jour sans réponse : le nouveau programme tourne" $?
+[ "$(sha256sum "$r" | cut -d' ' -f1)" = "$empreinte" ] && cmp -s "$GARDIEN_ESSAI/liste-avant" "$GARDIEN_ESSAI/.config/gardien/chemins.txt" \
+  && cmp -s -n "$(stat -c %s "$GARDIEN_ESSAI/journal-avant")" "$GARDIEN_ESSAI/journal-avant" "$j"
+verifier "mise à jour : liste, référence et journal gardés" $?
+
 kill -9 "$(etat_service MainPID)"; sleep 12; [ "$(etat_service ActiveState)" = active ]; verifier "tué : relancé tout seul" $?
 systemctl --user stop gardien-essai; systemctl --user --failed --plain --no-legend | grep -q gardien-essai
 verifier "arrêté à la main : visible dans « systemctl --user --failed »" $?

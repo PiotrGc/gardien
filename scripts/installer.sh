@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Installe gardien comme service de mon compte, sans sudo. À lancer sur un PC sain.
 # Lancer :  bash scripts/installer.sh chemins.txt     (modèle : exemples/chemins.txt)
-# Relancé, il met à jour le programme, le service et la liste. Enlever :  bash scripts/desinstaller.sh
-liste=$(realpath -- "${1:?il faut la liste des chemins à surveiller}")
+# Mettre à jour :  bash scripts/installer.sh     (garde la liste en service ; avec une liste, elle la remplace)
+# La référence n'est refaite que si je l'accepte. Enlever :  bash scripts/desinstaller.sh
+liste=
+[ $# -eq 0 ] || liste=$(realpath -- "$1") || exit 1
 source "$(dirname "$0")/service.sh"
+liste=${liste:-$config/chemins.txt}
+[ -f "$liste" ] || { echo "Il faut la liste des chemins à surveiller : bash scripts/installer.sh chemins.txt"; exit 1; }
 
 bash scripts/go.sh go build -trimpath -ldflags="-s -w" -o gardien .
 mkdir -p "$(dirname "$binaire")" "$unites"
@@ -17,7 +21,7 @@ etat=$(dirname "$journal")
 mkdir -p -m 700 "$etat"
 # install remplace le fichier au lieu d'écrire dedans : un gardien en marche n'est pas gêné.
 install -m 755 gardien "$binaire"
-install -m 600 "$liste" "$config/chemins.txt"
+[ "$liste" -ef "$config/chemins.txt" ] || install -m 600 "$liste" "$config/chemins.txt"
 if [ "$nom" = gardien ]; then
   install -m 644 systemd/gardien.service "$unite"
 else # essai : les mêmes lignes, avec les chemins du dossier d'essai
@@ -26,7 +30,13 @@ fi
 systemctl --user daemon-reload
 # Activé AVANT la photo : le lien créé par « enable » est dans un dossier surveillé, il doit être dans la référence.
 systemctl --user enable $duree --quiet "$nom"
-bash scripts/reference.sh
+if ! bash scripts/reference.sh; then
+  # Refusée, ou personne pour répondre : le programme est déjà remplacé, il doit donc tourner, avec l'ancienne référence.
+  [ -f "$config/reference.json" ] || exit 1
+  echo "L'ancienne référence est gardée. Jusqu'à « bash scripts/reference.sh », gardien signalera ce qui a changé depuis, lui-même compris."
+  systemctl --user reset-failed "$nom" 2>/dev/null || true
+  systemctl --user restart "$nom"
+fi
 
 sleep 2
 systemctl --user is-active --quiet "$nom" || { echo "Le service ne tourne pas : journalctl --user -u $nom"; exit 1; }

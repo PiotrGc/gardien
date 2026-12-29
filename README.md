@@ -31,6 +31,8 @@ Un service systemd de mon compte, sans `sudo` :
 ```sh
 bash scripts/installer.sh chemins.txt   # compile, installe, prend la référence, démarre
 bash scripts/reference.sh               # après un changement voulu : montre, demande, puis refait la référence
+bash scripts/reference.sh EMPREINTE     # vérifie que la référence est celle dont j'ai noté l'empreinte ailleurs
+bash scripts/installer.sh               # met à jour, en gardant la liste et la référence
 bash scripts/desinstaller.sh            # enlève le service et le programme
 ```
 | Quoi | Où |
@@ -60,7 +62,7 @@ Une ligne JSON par changement, que sonde pourra lire :
 - **Celui qui a mon compte peut réécrire la référence**, ou arrêter gardien. Rien ne l'en empêche sans root, mais il laisse des traces :
   - en marche, gardien surveille aussi sa référence et signale qu'elle a changé ;
   - à chaque démarrage, il écrit l'empreinte de la référence dans le journal du système, comme chaque changement. Mon compte peut lire ce journal, pas le réécrire. Une empreinte différente sans que j'aie refait la référence, c'est quelqu'un d'autre : `journalctl --user -u gardien | grep référence`.
-  - Un attaquant qui devient root efface tout ça. Garder l'empreinte ailleurs que sur ce PC reste la seule vraie preuve : `reference.sh` l'affiche, je la note sur mon téléphone, et `-attendue` la compare. Avec une autre référence, gardien ne compare rien et sort en erreur (code 2). Ne pas l'écrire dans le service : celui qui refait la référence changerait aussi le service. Et un gardien remplacé dirait ce qu'il veut : en cas de doute, `sha256sum` depuis un système démarré sur une clé USB.
+  - Un attaquant qui devient root efface tout ça. Garder l'empreinte ailleurs que sur ce PC reste la seule vraie preuve : `reference.sh` l'affiche, je la note sur mon téléphone, et `bash scripts/reference.sh EMPREINTE` la compare (option `-attendue`). Avec une autre référence, gardien ne compare rien et sort en erreur (code 2). Ne pas l'écrire dans le service : celui qui refait la référence changerait aussi le service. Et un gardien remplacé dirait ce qu'il veut : en cas de doute, `sha256sum` depuis un système démarré sur une clé USB.
 - **La photo doit être prise sur un PC sain** : ce qui est déjà modifié devient la norme.
 - **Un changement annulé en moins d'une seconde** peut passer inaperçu avec `-suivre`, ou entre deux lancements sans lui.
 - **Un attaquant qui change des milliers de fichiers** peut faire tourner le journal et en effacer le début (20 Mo gardés). C'est bruyant, mais la première ligne peut se perdre.

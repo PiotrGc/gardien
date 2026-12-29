@@ -135,7 +135,7 @@ func TestMauvaisesOptions(t *testing.T) {
 	_, liste, ref := preparer(t)
 	for _, args := range [][]string{{}, {"-photo", ref}, {"-liste", liste}, {"-comparer", ref}, {"-liste", liste, "-photo", ref, "-comparer", ref}, {"-liste", liste, "-photo", ref, "enplus"}, {"-inconnue"},
 		{"-liste", liste, "-photo", ref, "-avec", ref}, {"-comparer", ref, "-avec", ref, "-suivre"}, {"-liste", liste, "-photo", ref, "-suivre"}, {"-comparer", ref, "-suivre", "-periode", "0s"},
-		{"-liste", liste, "-photo", ref, "-attendue", "00"}} {
+		{"-liste", liste, "-photo", ref, "-attendue", strings.Repeat("0", 64)}, {"-attendue", strings.Repeat("0", 64)}} {
 		essayer(t, enErreur, args...)
 	}
 	if _, err := os.Stat(ref); err == nil {
@@ -155,7 +155,13 @@ func TestEmpreinteAttendue(t *testing.T) {
 	bonne := fmt.Sprintf("%x", sha256.Sum256(texte))
 	essayer(t, rienDeNeuf, "-comparer", ref, "-attendue", bonne)
 	essayer(t, rienDeNeuf, "-comparer", ref, "-attendue", strings.ToUpper(bonne))
-	essayer(t, enErreur, "-comparer", ref, "-attendue", bonne[:63]) // recopiée sans son dernier caractère
+	// Vide ou mal recopiée : refusée, et dite comme telle. Ce n'est pas la preuve que quelqu'un a refait la référence.
+	for _, mauvaise := range []string{"", " ", "bonjour", bonne[:63], bonne + "0", bonne + "\n", "g" + bonne[1:]} {
+		sortie, erreurs := essayer(t, enErreur, "-comparer", ref, "-attendue", mauvaise)
+		if sortie != "" || !strings.Contains(erreurs, "n'est pas une empreinte") || strings.Contains(erreurs, "quelqu'un d'autre") {
+			t.Errorf("%q : %q %q", mauvaise, sortie, erreurs)
+		}
+	}
 
 	// L'attaque : changer le fichier, puis refaire la référence. Sans -attendue, plus rien ne se voit.
 	os.WriteFile(filepath.Join(d, "cle"), []byte("CONTENU-CHANGE"), 0o600)

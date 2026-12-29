@@ -138,9 +138,10 @@ muter "après la rotation, écrit dans l'ancien" journal.go '*j = *neuf' '_ = ne
 partie=V0.6
 M=.
 F=main.go
-muter "empreinte pas vérifiée" $F 'if attendue != "" && !strings.EqualFold(attendue, lue.SHA256) {' 'if attendue != "" && !strings.EqualFold(attendue, attendue) {' $M
-muter "début d'empreinte accepté" $F '!strings.EqualFold(attendue, lue.SHA256)' '!strings.HasPrefix(lue.SHA256, strings.ToLower(attendue))' $M
-muter "majuscules refusées" $F '!strings.EqualFold(attendue, lue.SHA256)' 'strings.TrimSpace(attendue) != lue.SHA256' $M
+muter "empreinte pas vérifiée" $F 'if attendue != nil && *attendue != lue.SHA256 {' 'if attendue != nil && *attendue != *attendue {' $M
+muter "empreinte vide ou mal écrite : prise pour une attaque" $F 'case attendue != nil && !empreinteValide' 'case attendue == nil && !empreinteValide' $M
+muter "empreinte vide : pas vérifiée" $F 'attendue = &v' 'if v != "" { attendue = &v }' $M
+muter "majuscules refusées" $F 'v = strings.ToLower(v)' 'v = strings.TrimPrefix(v, "")' $M
 
 wait
 cat "$dossier"/*.verdict

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -22,6 +23,9 @@ import (
 
 // version est affichée par « gardien -version ». Elle suit les versions du plan (V0.1 → 0.1.0).
 const version = "0.6.0"
+
+// empreinteValide : une empreinte SHA-256 entière, déjà mise en minuscules.
+var empreinteValide = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Les codes de sortie, comme ceux de diff : un script sait s'il faut s'inquiéter sans lire le texte.
 const (
@@ -51,7 +55,14 @@ func lancer(ctx context.Context, args []string, sortie, erreurs io.Writer) int {
 	comparer := options.String("comparer", "", "compare l'état actuel à cette référence")
 	avec := options.String("avec", "", "avec -comparer : compare à cette autre référence, sans regarder le disque")
 	cheminJournal := options.String("journal", "", "avec -comparer : ajoute aussi chaque changement à ce journal (JSON, pour Sonde)")
-	attendue := options.String("attendue", "", "avec -comparer : refuse la référence si son empreinte SHA-256 n'est pas celle-ci, notée ailleurs que sur ce PC")
+	// nil : pas demandée. Une empreinte demandée mais VIDE (variable oubliée dans un script) doit être refusée : la prendre
+	// pour « pas demandée » ferait croire que la référence a été vérifiée.
+	var attendue *string
+	options.Func("attendue", "avec -comparer : refuse la référence si son empreinte SHA-256 n'est pas celle-ci, notée ailleurs que sur ce PC", func(v string) error {
+		v = strings.ToLower(v)
+		attendue = &v
+		return nil
+	})
 	suivi := options.Bool("suivre", false, "avec -comparer : continuer à surveiller (Ctrl+C pour arrêter)")
 	periode := options.Duration("periode", 5*time.Minute, "avec -suivre : contrôle complet au moins à cet intervalle (1s ou plus)")
 	if err := options.Parse(args); err != nil {
@@ -65,12 +76,14 @@ func lancer(ctx context.Context, args []string, sortie, erreurs io.Writer) int {
 		fmt.Fprintln(sortie, "gardien", version)
 	case options.NArg() > 0:
 		err = fmt.Errorf("argument en trop : %q", options.Arg(0))
-	case *prendre != "" && *comparer == "" && *liste != "" && *cheminJournal == "" && !*suivi && *avec == "" && *attendue == "":
+	case attendue != nil && !empreinteValide.MatchString(*attendue):
+		err = fmt.Errorf("-attendue : %q n'est pas une empreinte SHA-256 (64 caractères, de 0 à 9 et de a à f). Rien n'a été vérifié", *attendue)
+	case *prendre != "" && *comparer == "" && *liste != "" && *cheminJournal == "" && !*suivi && *avec == "" && attendue == nil:
 		code, err = photographier(*liste, *prendre, sortie, erreurs)
-	case *comparer != "" && *avec != "" && *prendre == "" && *liste == "" && *cheminJournal == "" && !*suivi && *attendue == "":
+	case *comparer != "" && *avec != "" && *prendre == "" && *liste == "" && *cheminJournal == "" && !*suivi && attendue == nil:
 		code, err = comparerDeux(*comparer, *avec, sortie)
 	case *comparer != "" && *avec == "" && *prendre == "" && *liste == "" && *periode >= time.Second:
-		code, err = verifier(ctx, *comparer, *attendue, *cheminJournal, *suivi, *periode, sortie, erreurs)
+		code, err = verifier(ctx, *comparer, attendue, *cheminJournal, *suivi, *periode, sortie, erreurs)
 	default:
 		err = errors.New("choisir -liste chemins.txt -photo reference.json, ou -comparer reference.json (avec -suivre pour continuer, -periode d'au moins 1s)")
 	}
@@ -107,7 +120,7 @@ func photographier(liste, reference string, sortie, erreurs io.Writer) (int, err
 
 // verifier compare l'état actuel à la référence, une fois ou en continu (suivi). Le journal est ouvert avant de
 // chercher : un journal impossible à écrire se voit même quand rien n'a changé.
-func verifier(ctx context.Context, reference, attendue, cheminJournal string, suivi bool, periode time.Duration, sortie, erreurs io.Writer) (int, error) {
+func verifier(ctx context.Context, reference string, attendue *string, cheminJournal string, suivi bool, periode time.Duration, sortie, erreurs io.Writer) (int, error) {
 	// La référence est photographiée AVANT d'être lue : en continu, tout changement fait ensuite sera signalé.
 	reelle, err := filepath.EvalSymlinks(reference)
 	if err != nil {
@@ -122,9 +135,9 @@ func verifier(ctx context.Context, reference, attendue, cheminJournal string, su
 		return 0, err
 	}
 	// L'empreinte vérifiée est celle des octets qui viennent d'être lus, et rien n'est comparé avant : « rien de neuf » avec
-	// une référence truquée serait pire que pas de réponse. Une empreinte mal recopiée est refusée aussi, jamais devinée.
-	if attendue != "" && !strings.EqualFold(attendue, lue.SHA256) {
-		return 0, fmt.Errorf("la référence n'est PAS celle attendue\n  attendue : %s\n  trouvée  : %s\nSi je ne l'ai pas refaite, quelqu'un d'autre l'a fait", photo.Lisible(attendue), lue.SHA256)
+	// une référence truquée serait pire que pas de réponse.
+	if attendue != nil && *attendue != lue.SHA256 {
+		return 0, fmt.Errorf("la référence n'est PAS celle attendue\n  attendue : %s\n  trouvée  : %s\nSi je ne l'ai pas refaite, quelqu'un d'autre l'a fait", *attendue, lue.SHA256)
 	}
 	chemins, avant := lue.Chemins, lue.Etats
 	r := &rapport{sortie: sortie}
