@@ -9,6 +9,18 @@ source "$(dirname "$0")/service.sh"
 liste=${liste:-$config/chemins.txt}
 [ -f "$liste" ] || { echo "Il faut la liste des chemins à surveiller : bash scripts/installer.sh chemins.txt"; exit 1; }
 
+# Ce qui s'installe est ce qui se trouve dans ce dossier. Une branche pas finie y reste facilement après un travail : la
+# version est donc dite, et tout ce qui n'est pas main sans modification demande un « oui ». Personne pour répondre = non.
+branche=$(git branch --show-current 2>/dev/null) || branche=
+modifs=$(git status --porcelain 2>&1) || modifs="état du dépôt inconnu"
+echo "À installer : gardien $(sed -n 's/^const version = "\(.*\)"/\1/p' main.go), branche ${branche:-(aucune)}, commit $(git describe --always --tags 2>/dev/null || echo inconnu)"
+# L'essai (test-service.sh) installe n'importe quelle branche, sauf quand c'est cette question qu'il essaie.
+if { [ "$nom" = gardien ] || [ -n "${GARDIEN_QUESTION:-}" ]; } && { [ "$branche" != main ] || [ -n "$modifs" ]; }; then
+  echo "ATTENTION : ce n'est pas la branche main, ou elle a des modifications.${modifs:+$'\n'$modifs}"
+  read -rp "Installer quand même ? (oui/non) " reponse || true
+  [ "$reponse" = oui ] || { echo "Rien n'est installé. Pour la version finie : git switch main"; exit 1; }
+fi
+
 bash scripts/go.sh go build -trimpath -ldflags="-s -w" -o gardien .
 mkdir -p "$(dirname "$binaire")" "$unites"
 mkdir -p -m 700 "$config"

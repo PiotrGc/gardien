@@ -36,7 +36,7 @@ Elle veut dire : « tout vient d'être relu, et ce qui a changé est écrit plus
 **Mettre sonde à jour avant gardien** : jusqu'à la version 1.4.0, sonde prend cette ligne pour une ligne abîmée, et alerte.
 
 ### En service
-Un service systemd de mon compte, sans `sudo` :
+Un service systemd de mon compte, sans `sudo`. `installer.sh` installe ce qui est dans le dossier : il dit la version et la branche, et demande si ce n'est pas `main` sans modification.
 ```sh
 bash scripts/installer.sh chemins.txt   # compile, installe, prend la référence, démarre
 bash scripts/reference.sh               # après un changement voulu : montre, demande, puis refait la référence

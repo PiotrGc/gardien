@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -164,5 +165,12 @@ func TestPanneDuJournal(t *testing.T) {
 	d := t.TempDir() // absent de la référence : un ajout à signaler tout de suite
 	if err := suivre(t.Context(), []string{d}, map[string]photo.Etat{}, time.Hour, r, &tampon{}); err == nil {
 		t.Error("en continu : panne tue")
+	}
+	// La même chose sans journal, donc sans signe de vie : c'est bien le changement perdu qui arrête gardien, et pas le
+	// signe, qui échoue juste après sur le même fichier et cacherait l'oubli.
+	court, annuler := context.WithTimeout(t.Context(), 3*time.Second)
+	defer annuler()
+	if err := suivre(court, []string{d}, map[string]photo.Etat{}, time.Hour, &rapport{j.f, nil}, &tampon{}); err == nil {
+		t.Error("en continu, sortie fermée : panne tue")
 	}
 }

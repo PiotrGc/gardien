@@ -22,7 +22,22 @@ etat_service() { systemctl --user show gardien-essai -p "$1" --value; }
 
 t=$GARDIEN_ESSAI/temoins; mkdir "$t"; echo a > "$t/cle"
 printf '%s\n' "$t" /etc/passwd "$GARDIEN_ESSAI/absent" > "$GARDIEN_ESSAI/liste"
+# Ce qui s'installe est annoncé. Essayé sur une copie du dépôt, pour y changer de branche sans toucher à celui-ci.
+depot=$GARDIEN_ESSAI/depot; cp -a . "$depot"
+g() { git -C "$depot" -c user.name=essai -c user.email=essai@exemple.invalid -c commit.gpgsign=false "$@"; }
+poser() { GARDIEN_QUESTION=1 bash "$depot/scripts/installer.sh" "$GARDIEN_ESSAI/liste" > "$GARDIEN_ESSAI/sortie" 2>&1; }
+g switch -q -C pas-finie; g add -A; g commit -q --allow-empty -m essai
+echo non | poser; [ $? -eq 1 ] && grep -q "branche pas-finie" "$GARDIEN_ESSAI/sortie" && [ ! -e "$GARDIEN_ESSAI/.local" ]
+verifier "autre branche que main : annoncée, et « non » n'installe rien" $?
+poser < /dev/null; [ $? -eq 1 ] && [ ! -e "$GARDIEN_ESSAI/.local" ]; verifier "autre branche, personne pour répondre : rien n'est installé" $?
+g switch -q -C main; echo >> "$depot/main.go"
+poser < /dev/null; [ $? -eq 1 ] && grep -q "M main.go" "$GARDIEN_ESSAI/sortie" && [ ! -e "$GARDIEN_ESSAI/.local" ]
+verifier "main modifiée : la modification est montrée, rien n'est installé" $?
+g commit -qam essai
+# Le lien piégé, posé ici, arrête l'installation plus loin : la question n'a donc pas été posée.
 ln -s "$leurre" "$etat"
+poser < /dev/null; [ $? -eq 1 ] && ! grep -q ATTENTION "$GARDIEN_ESSAI/sortie" && grep -q "est un lien" "$GARDIEN_ESSAI/sortie"
+verifier "main propre : pas de question" $?
 bash scripts/installer.sh "$GARDIEN_ESSAI/liste" > "$GARDIEN_ESSAI/sortie" 2>&1; [ $? -eq 1 ] && grep -q "est un lien" "$GARDIEN_ESSAI/sortie"
 verifier "dossier du journal déjà remplacé par un lien : refusé" $?
 bash scripts/desinstaller.sh > /dev/null; unlink "$etat"
