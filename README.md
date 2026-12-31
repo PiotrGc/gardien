@@ -1,90 +1,75 @@
 # gardien
 
-Il dit quand un fichier sensible de mon PC change : clés SSH, services systemd, configuration du shell. Écrit en Go, avec la bibliothèque standard seulement. Projet d'apprentissage, à côté de [sonde](https://github.com/PiotrGc/sonde), mon mini-SIEM, qui surveille les journaux.
+[![ci](https://github.com/PiotrGc/gardien/actions/workflows/ci.yml/badge.svg)](https://github.com/PiotrGc/gardien/actions/workflows/ci.yml)
 
-Le principe est celui de Tripwire et d'AIDE : une **photo de référence** (empreinte SHA-256, droits, propriétaire, taille), puis des comparaisons avec elle.
+**Il dit quand un fichier sensible de mon PC change** : clés SSH, services systemd, configuration du shell, PAM. C'est par là qu'un intrus s'installe pour revenir.
 
-## Utilisation
+Écrit en Go, avec la bibliothèque standard seulement, sur le principe de Tripwire et d'AIDE. Il tourne sur mon PC, sans root, et envoie ce qu'il voit à [sonde](https://github.com/PiotrGc/sonde), mon mini-SIEM. Projet d'apprentissage, je suis étudiant en L2 informatique.
+
+## Comment ça marche
+```mermaid
+flowchart LR
+    fichiers["Fichiers sensibles"] -- "inotify réveille" --> gardien
+    horloge["Toutes les 5 minutes"] --> gardien
+    reference[("Photo de référence<br/>SHA-256, droits, propriétaire")] -- "comparée au disque" --> gardien
+    gardien -- "une ligne par changement<br/>et un signe de vie" --> journal["Journal JSON"]
+    journal --> sonde -- "alerte" --> telephone["Téléphone"]
+```
+1. Sur un PC sain, il prend une **photo** de chaque fichier surveillé.
+2. Le noyau le **réveille** quand quelque chose bouge. inotify peut perdre des événements : il ne fait que réveiller, et c'est toujours une nouvelle photo qui décide.
+3. Il écrit ce qui a changé, **jamais le contenu** du fichier.
+
+## Une alerte
+Quelqu'un ajoute sa clé SSH pour pouvoir revenir (chemin fictif) :
+```
+modifie   /home/exemple/.ssh/authorized_keys (contenu, taille)
+```
+```json
+{"ts":"2026-12-26T17:00:00.123Z","action":"modifie","chemin":"/home/exemple/.ssh/authorized_keys","type":"fichier","champs":["contenu","taille"],"droits":"0600"}
+```
+sonde la range sous la technique [T1098.004](https://attack.mitre.org/techniques/T1098/004/) de MITRE ATT&CK (clés SSH autorisées).
+
+## Ce qui le protège
+- **Isolé par systemd** : disque en lecture seule sauf son journal, aucun réseau, appels système filtrés, 256 Mo au plus.
+- **Pas de course entre vérifier et lire** : il descend de dossier ouvert en dossier ouvert et vérifie qu'il lit bien le fichier qu'il a vu. Un test échange fichiers et liens pendant qu'il lit.
+- **Son silence se voit** : un signe de vie toutes les 5 minutes. Arrêté ou gelé, il se tait.
+- **Une référence refaite se voit** : son empreinte est écrite au journal du système à chaque démarrage, et je la garde aussi hors du PC.
+- **Rien n'est ignoré en silence** : illisible, trop gros ou changeant sans arrêt, c'est signalé.
+
+## Ses limites
+- **Un intrus qui a mon compte peut l'arrêter ou le remplacer.** Il laisse des traces ; s'il devient root, il peut les effacer.
+- **Il prévient, il n'empêche rien.**
+- Un changement annulé en moins d'une seconde peut lui échapper.
+- Une mise à jour du système déclenche des alertes : à moi de les reconnaître, puis de refaire la référence.
+- Au démarrage du PC, ce qu'il écrit avant que sonde écoute reste dans son journal et n'arrive pas au téléphone.
+
+La liste complète est dans [docs/DETAILS.md](docs/DETAILS.md#limites).
+
+## En service
+<!-- À REMPLIR LE 3 JANVIER : python3 scripts/chiffres.py --trier, coller les nombres, puis enlever ce commentaire.
+     Les signes de vie n'existent que depuis la 0.7.0 (30/12/2026) : ne pas présenter les heures comme une semaine. -->
+| Du 27/12/2026 au 3/01/2027 | |
+|---|---|
+| Jours où gardien a écrit | **À REMPLIR** |
+| Contrôles complets, depuis le 30/12/2026 | **À REMPLIR** |
+| Alertes | **À REMPLIR** |
+| — dont voulues (moi, ou une mise à jour) | **À REMPLIR** |
+| — dont mes essais (fichiers témoins) | **À REMPLIR** |
+| — dont fausses (rien n'avait changé) | **À REMPLIR** |
+| — dont inexpliquées | **À REMPLIR** |
+
+Calculés par [scripts/chiffres.py](scripts/chiffres.py) depuis le journal. C'est moi qui juge chaque alerte.
+
+## L'essayer
+Il faut Linux et Docker : Go tourne dans une image épinglée, rien à installer.
 ```sh
 bash scripts/go.sh go build -trimpath -ldflags="-s -w" -o gardien .
-
-./gardien -liste chemins.txt -photo reference.json   # une fois, sur un PC sain (modèle : exemples/chemins.txt)
+./gardien -liste chemins.txt -photo reference.json   # une fois (modèle à adapter : exemples/chemins.txt)
 ./gardien -comparer reference.json                   # ce qui a changé depuis
-./gardien -comparer reference.json -journal gardien.log   # et une ligne JSON par changement
-./gardien -comparer reference.json -journal gardien.log -suivre   # sans s'arrêter (Ctrl+C)
-./gardien -comparer reference.json -attendue 9f2c…   # refuse une référence refaite par quelqu'un d'autre
-./gardien -comparer reference.json -avec autre.json  # deux références entre elles, sans lire le disque
 ```
-```
-ajoute    /home/exemple/.config/systemd/user/maj.service
-modifie   /home/exemple/.ssh/authorized_keys (contenu, taille)
-modifie   /home/exemple/bin/outil (droits : 0755 → 4755)
-illisible /etc/ssh/cle (permission denied)
-```
-Code de sortie : 0 rien de neuf, 1 quelque chose à regarder, 2 une erreur. Après un changement voulu, on range l'ancienne référence et on en refait une : gardien refuse de l'écraser.
+Pour l'installer comme service, sans `sudo` : `bash scripts/installer.sh chemins.txt`.
 
-### En continu
-Avec `-suivre`, inotify (le noyau) réveille gardien, qui reprend une photo une seconde plus tard et dit chaque nouveau changement une fois. inotify ne fait que réveiller : il peut perdre des événements, donc seule la photo compte. Un contrôle complet a aussi lieu toutes les 5 minutes (`-periode`). Un fichier resté illisible n'est redit que s'il est encore touché. Relancé, gardien redit tout ce qui diffère encore de la référence.
-
-### Le signe de vie
-Quand rien ne change, gardien n'a rien à dire. Arrêté ou gelé, non plus. Pour les distinguer, `-suivre` avec `-journal` écrit une ligne au démarrage, puis à la fin de chaque contrôle complet (`-periode`) :
-```json
-{"ts":"2026-12-26T17:05:00.123Z","action":"en_vie"}
-```
-Elle veut dire : « tout vient d'être relu, et ce qui a changé est écrit plus haut ». C'est son **absence** qui doit alerter, chez celui qui lit le journal. Avec la période de 5 minutes, il faut compter plus de 10 minutes de silence : au réveil d'une mise en veille, le signe suivant peut mettre 5 minutes à venir.
-
-**Mettre sonde à jour avant gardien** : jusqu'à la version 1.4.0, sonde prend cette ligne pour une ligne abîmée, et alerte.
-
-### En service
-Un service systemd de mon compte, sans `sudo`. `installer.sh` installe ce qui est dans le dossier : il dit la version et la branche, et demande si ce n'est pas `main` sans modification.
-```sh
-bash scripts/installer.sh chemins.txt   # compile, installe, prend la référence, démarre
-bash scripts/reference.sh               # après un changement voulu : montre, demande, puis refait la référence
-bash scripts/reference.sh EMPREINTE     # vérifie que la référence est celle dont j'ai noté l'empreinte ailleurs
-bash scripts/installer.sh               # met à jour, en gardant la liste et la référence
-bash scripts/desinstaller.sh            # enlève le service et le programme
-```
-| Quoi | Où |
-|---|---|
-| Journal | `~/.local/state/gardien/gardien.log` |
-| Liste et référence | `~/.config/gardien/` |
-| Service | `~/.config/systemd/user/gardien.service` |
-
-Le service ne peut écrire que dans son dossier de journal. Il n'a ni réseau, ni nouveau droit possible, et 256 Mo de mémoire au plus. `reference.sh` prend d'abord la nouvelle photo, montre ce qu'elle change (chemins retirés de la liste compris), et c'est exactement elle qui devient la référence si je réponds oui. Tué ou planté, il redémarre. Arrêté à la main, il apparaît dans `systemctl --user --failed`. Gelé, ou arrêté par un réglage qui fait taire systemd, seul son signe de vie manque. `scripts/test-service.sh` essaie tout ça pour de vrai, dans un dossier temporaire.
-
-### Le journal
-Une ligne JSON par changement, que sonde lit, en plus du signe de vie :
-```json
-{"ts":"2026-12-26T17:00:00.123Z","action":"modifie","chemin":"/home/exemple/.ssh/config","type":"fichier","champs":["contenu","droits"],"droits_avant":"0600","droits":"0644"}
-```
-`champs` vaut `contenu`, `taille`, `droits`, `proprietaire`, `groupe`, `cible`, `type` ou `lisible`. Le journal est lisible par moi seul, et tourne à 10 Mo (`.1`). Il ne contient ni contenu ni empreinte : l'empreinte d'un secret très court se devine en essayant tout. gardien le refuse dans un dossier surveillé, sinon chaque ligne écrite serait un changement.
-
-## Sécurité
-- **Lecture seule** sur ce qui est surveillé, et le contenu d'un fichier n'est jamais affiché ni gardé.
-- **Les liens symboliques ne sont pas suivis** : c'est leur cible qui est notée.
-- **Course entre vérifier et lire** : gardien descend de dossier ouvert en dossier ouvert, vérifie qu'il lit bien le fichier qu'il a vu, et que rien n'a bougé pendant la lecture. Un test échange fichiers et liens pendant deux secondes pour le prouver.
-- **Rien n'est ignoré en silence** : un fichier illisible, trop gros (plus de 1 Gio) ou qui change sans arrêt est signalé.
-- **Travail borné** : 500 000 fichiers et 20 Gio lus par chemin de la liste (un dossier inondé ne prive pas les autres), et jamais bloqué devant un tube posé à la place d'un dossier. Ce qui dépasse est signalé.
-- **Noms hostiles** : retours à la ligne, codes de terminal et octets non UTF-8 sont échappés.
-
-## Limites
-- **Celui qui a mon compte peut réécrire la référence**, ou arrêter gardien. Rien ne l'en empêche sans root, mais il laisse des traces :
-  - en marche, gardien surveille aussi sa référence et signale qu'elle a changé ;
-  - à chaque démarrage, il écrit l'empreinte de la référence dans le journal du système, comme chaque changement. Mon compte peut lire ce journal, pas le réécrire. Une empreinte différente sans que j'aie refait la référence, c'est quelqu'un d'autre : `journalctl --user -u gardien | grep référence`.
-  - Un attaquant qui devient root efface tout ça. Garder l'empreinte ailleurs que sur ce PC reste la seule vraie preuve : `reference.sh` l'affiche, je la note sur mon téléphone, et `bash scripts/reference.sh EMPREINTE` la compare (option `-attendue`). Avec une autre référence, gardien ne compare rien et sort en erreur (code 2). Ne pas l'écrire dans le service : celui qui refait la référence changerait aussi le service. Et un gardien remplacé dirait ce qu'il veut : en cas de doute, `sha256sum` depuis un système démarré sur une clé USB.
-  - le signe de vie s'arrête avec lui. Mais le journal est à mon compte : un attaquant qui y est entré peut continuer à écrire de faux signes. Le signe montre une panne ou un arrêt simple, pas un attaquant qui l'imite.
-- **La photo doit être prise sur un PC sain** : ce qui est déjà modifié devient la norme.
-- **Un changement annulé en moins d'une seconde** peut passer inaperçu avec `-suivre`, ou entre deux lancements sans lui.
-- **Un attaquant qui change des milliers de fichiers** peut faire tourner le journal et en effacer le début (20 Mo gardés). C'est bruyant, mais la première ligne peut se perdre.
-- **Les tâches cron des comptes** sont dans `/var/spool/cron`, que seul root peut lire. Mis dans la liste, ce dossier serait dit « illisible » à chaque démarrage, sans rien surveiller. Les tâches du système (`/etc/cron.*`) sont lisibles : elles sont dans `exemples/chemins.txt`.
-- **Une mise à jour du système** change les modules PAM et parfois `/etc/pam.d` : gardien le dit, et la référence est à refaire.
-- Pas surveillés : les ACL, les attributs étendus (dont les capacités posées par `setcap`), les dates.
-- **En service, root et les autres comptes se confondent** : vu de son isolement, tout ce qui n'est pas à moi appartient au compte 65534. Un fichier de root donné à un autre compte ne se voit donc pas. La référence est prise dans le même isolement, sinon chaque fichier de root semblerait changé.
-- Il tourne avec mes droits : ce que je ne peux pas lire est signalé « illisible », pas vérifié.
-
-## Tests
-```sh
-bash scripts/go.sh sh -c 'gofmt -l . && go vet ./... && CGO_ENABLED=1 go test -race -count=1 ./...'
-bash scripts/go.sh bash scripts/mutations.sh
-```
-Les tests ne travaillent que sur des dossiers temporaires, dans un conteneur qui ne voit que ce dépôt.
+## Comment c'est testé
+- Tests Go avec `-race`, Semgrep et Gitleaks à chaque envoi.
+- **75 mutations** : un script casse le code exprès, et vérifie qu'un test le voit à chaque fois.
+- Le service est installé pour de vrai, à part, puis malmené : tué, gelé, arrêté sans trace.

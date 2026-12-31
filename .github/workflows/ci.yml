@@ -28,6 +28,8 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race -count=1 ./...
+      - name: Chiffres du README
+        run: python3 -I scripts/chiffres.py --essai
 
   securite:
     runs-on: ubuntu-24.04

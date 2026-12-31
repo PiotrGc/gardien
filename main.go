@@ -22,7 +22,7 @@ import (
 )
 
 // version est affichée par « gardien -version ». Elle suit les versions du plan (V0.1 → 0.1.0).
-const version = "0.7.0"
+const version = "1.0.0"
 
 // empreinteValide : une empreinte SHA-256 entière, déjà mise en minuscules.
 var empreinteValide = regexp.MustCompile(`^[0-9a-f]{64}$`)

@@ -1,7 +1,7 @@
 // Le fichier de référence : la photo de départ, en JSON, et la liste des chemins à surveiller.
 //
 // Limite : celui qui peut modifier la référence peut cacher ses changements. Gardien refuse une référence que
-// d'autres comptes peuvent écrire, mais un attaquant qui a MON compte la réécrit comme il veut (voir le README).
+// d'autres comptes peuvent écrire, mais un attaquant qui a MON compte la réécrit comme il veut (voir docs/DETAILS.md).
 package photo
 
 import (
