@@ -8,14 +8,14 @@
 
 ## Comment ça marche
 ```mermaid
-flowchart LR
+flowchart TB
     fichiers["Fichiers sensibles"] -- "inotify réveille" --> gardien
     horloge["Toutes les 5 minutes"] --> gardien
-    reference[("Photo de référence<br/>SHA-256, droits, propriétaire")] -- "comparée au disque" --> gardien
-    gardien -- "une ligne par changement<br/>et un signe de vie" --> journal["Journal JSON"]
+    reference["Photo de référence"] -- "comparée au disque" --> gardien
+    gardien -- "changements, signe de vie" --> journal["Journal JSON"]
     journal --> sonde -- "alerte" --> telephone["Téléphone"]
 ```
-1. Sur un PC sain, il prend une **photo** de chaque fichier surveillé.
+1. Sur un PC sain, il prend une **photo** de chaque fichier surveillé : empreinte SHA-256, droits, propriétaire, taille.
 2. Le noyau le **réveille** quand quelque chose bouge. inotify peut perdre des événements : il ne fait que réveiller, et c'est toujours une nouvelle photo qui décide.
 3. Il écrit ce qui a changé, **jamais le contenu** du fichier.
 
